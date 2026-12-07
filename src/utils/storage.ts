@@ -1,0 +1,90 @@
+import { createInitialProjectState } from '../data/seedData';
+import type { OverhaulProjectState } from '../types/overhaul';
+
+export const STORAGE_KEY = 'nghsco_overhaul_command_center_v1';
+export const THEME_STORAGE_KEY = 'nghsco_overhaul_theme_v1';
+
+export function loadProjectState(): OverhaulProjectState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialProjectState();
+    const parsed = JSON.parse(raw) as Partial<OverhaulProjectState>;
+    if (!parsed || !Array.isArray(parsed.tasks) || parsed.tasks.length === 0) {
+      return createInitialProjectState();
+    }
+    const base = createInitialProjectState();
+    return {
+      ...base,
+      ...parsed,
+      tasks: parsed.tasks,
+      dailyProgress:
+        Array.isArray(parsed.dailyProgress) && parsed.dailyProgress.length > 0
+          ? parsed.dailyProgress
+          : base.dailyProgress,
+      manpowerLogs:
+        Array.isArray(parsed.manpowerLogs) && parsed.manpowerLogs.length > 0
+          ? parsed.manpowerLogs
+          : base.manpowerLogs,
+      issues: Array.isArray(parsed.issues) ? parsed.issues : base.issues,
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : base.achievements,
+      directives: Array.isArray(parsed.directives) ? parsed.directives : base.directives,
+    };
+  } catch {
+    return createInitialProjectState();
+  }
+}
+
+export function saveProjectState(state: OverhaulProjectState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota issues safely
+  }
+}
+
+export function exportProjectBackupJson(state: OverhaulProjectState): string {
+  const payload = {
+    schemaVersion: '1.0',
+    exportedAt: new Date().toISOString(),
+    app: 'NGHSCO Overhaul Command Center',
+    data: state,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const fileName = `NGHSCO_Overhaul_Backup_Day${state.currentReportDay}.json`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return fileName;
+}
+
+export function parseProjectBackupJson(jsonText: string): OverhaulProjectState {
+  const parsed = JSON.parse(jsonText);
+  const candidate: Partial<OverhaulProjectState> = parsed?.data ?? parsed;
+  if (!candidate || !Array.isArray(candidate.tasks) || candidate.tasks.length === 0) {
+    throw new Error('فایل بکاپ JSON معتبر نیست یا شامل لیست فعالیت‌های اورهال نمی‌باشد.');
+  }
+  const base = createInitialProjectState();
+  return {
+    ...base,
+    ...candidate,
+    tasks: candidate.tasks,
+    dailyProgress:
+      Array.isArray(candidate.dailyProgress) && candidate.dailyProgress.length > 0
+        ? candidate.dailyProgress
+        : base.dailyProgress,
+    manpowerLogs:
+      Array.isArray(candidate.manpowerLogs) && candidate.manpowerLogs.length > 0
+        ? candidate.manpowerLogs
+        : base.manpowerLogs,
+    issues: Array.isArray(candidate.issues) ? candidate.issues : base.issues,
+    achievements: Array.isArray(candidate.achievements) ? candidate.achievements : base.achievements,
+    directives: Array.isArray(candidate.directives) ? candidate.directives : base.directives,
+  };
+}

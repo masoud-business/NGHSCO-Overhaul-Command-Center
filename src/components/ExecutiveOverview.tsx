@@ -1,0 +1,539 @@
+import React, { useState } from 'react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  CalendarClock,
+  CheckCircle2,
+  CloudSun,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import type { GlobalFilters, OverhaulProjectState } from '../types/overhaul';
+import type { ExecutiveKpiSummary, SCurvePoint } from '../utils/analytics';
+import {
+  DISCIPLINE_LABELS,
+  STATUS_LABELS,
+  formatNumberFa,
+  formatPercentFa,
+  formatSignedPercentFa,
+  getSpiThreshold,
+  getVarianceThreshold,
+  toPersianDigits,
+} from '../utils/format';
+
+interface ExecutiveOverviewProps {
+  state: OverhaulProjectState;
+  filters: GlobalFilters;
+  kpis: ExecutiveKpiSummary;
+  sCurve: SCurvePoint[];
+  isDark: boolean;
+  onNavigateCritical: () => void;
+}
+
+export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
+  state,
+  filters,
+  kpis,
+  sCurve,
+  isDark,
+  onNavigateCritical,
+}) => {
+  const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
+
+  const spiState = getSpiThreshold(kpis.spi);
+  const varState = getVarianceThreshold(kpis.variancePct);
+
+  const levelTextClass = (level: 'good' | 'warn' | 'critical') => {
+    if (level === 'good') return 'text-emerald-700 dark:text-emerald-400';
+    if (level === 'warn') return 'text-amber-700 dark:text-amber-400';
+    return 'text-rose-700 dark:text-rose-400';
+  };
+
+  const levelSurfaceClass = (level: 'good' | 'warn' | 'critical') => {
+    if (level === 'good') return 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/60';
+    if (level === 'warn') return 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-900/60';
+    return 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-900/60';
+  };
+
+  const topDelayedTasks = [...state.tasks]
+    .filter((t) => {
+      if (filters.discipline !== 'ALL' && t.discipline !== filters.discipline) return false;
+      if (filters.area !== 'ALL' && t.area !== filters.area) return false;
+      return true;
+    })
+    .sort((a, b) => a.percentComplete - a.plannedPercentAtDay10 - (b.percentComplete - b.plannedPercentAtDay10))
+    .slice(0, 5);
+
+  const manpowerDelta = kpis.manpowerTodayTotal - kpis.manpowerYesterdayTotal;
+  const varianceDelta = Math.round((kpis.variancePct - kpis.prevDayVariancePct) * 10) / 10;
+
+  const axisColor = isDark ? '#94A3B8' : '#64748B';
+  const gridColor = isDark ? '#1E293B' : '#E2E8F0';
+  const tooltipBg = isDark ? '#0F172A' : '#FFFFFF';
+  const tooltipBorder = isDark ? '#334155' : '#CBD5E1';
+
+  return (
+    <div className="space-y-6">
+      {/* 6 Executive KPI Cards — Single-elevation, threshold-colored, tabular numerals */}
+      <section aria-label="شاخص‌های کلیدی عملکرد اورهال">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {/* KPI 1: Actual vs Plan % */}
+          <div className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(varState.level)}`}>
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">پیشرفت واقعی کل در برابر برنامه مبنا</span>
+              <span className={`font-semibold ${levelTextClass(varState.level)}`}>{varState.label}</span>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                {formatPercentFa(kpis.actualProgressPct)}
+              </div>
+              <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                برنامه: <span className="font-semibold text-slate-900 dark:text-white">{formatPercentFa(kpis.plannedProgressPct)}</span>
+              </div>
+            </div>
+            <div className="mt-3 h-2 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden relative">
+              <div
+                className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, kpis.actualProgressPct)}%` }}
+              />
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-slate-900 dark:bg-white"
+                style={{ right: `${Math.min(100, kpis.plannedProgressPct)}%` }}
+                title={`برنامه مبنا: ${formatPercentFa(kpis.plannedProgressPct)}`}
+              />
+            </div>
+            <div className="mt-3 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                رشد روزانه: +{formatPercentFa(kpis.dailyProgressGainPct)}
+              </span>
+              <span>برنامه بازنگری‌شده: {formatPercentFa(kpis.revisedPlannedPct)}</span>
+            </div>
+          </div>
+
+          {/* KPI 2: Schedule Variance & SPI */}
+          <div className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(spiState.level)}`}>
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">انحراف برنامه (SV) و شاخص SPI</span>
+              <span className={`font-semibold ${levelTextClass(spiState.level)}`}>{spiState.label}</span>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${levelTextClass(spiState.level)}`}>
+                {formatSignedPercentFa(kpis.variancePct)}
+              </div>
+              <div className="text-left tabular-nums">
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">شاخص SPI</span>
+                <span className={`text-xl font-bold ${levelTextClass(spiState.level)}`}>
+                  {formatNumberFa(kpis.spi, 2)}
+                </span>
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1">
+                {varianceDelta >= 0 ? (
+                  <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <ArrowDownRight className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />
+                )}
+                تغییر نسبت به دیروز: {formatSignedPercentFa(varianceDelta)}
+              </span>
+              <span>فعالیت دارای تاخیر: {formatNumberFa(kpis.delayedTaskCount)}</span>
+            </div>
+          </div>
+
+          {/* KPI 3: Forecast Finish / EAC */}
+          <div
+            className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(
+              kpis.forecastDelayDays <= 0.4 ? 'good' : kpis.forecastDelayDays <= 1.5 ? 'warn' : 'critical'
+            )}`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">پیش‌بینی زمان اتمام (Forecast / EAC)</span>
+              <CalendarClock className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                روز {formatNumberFa(kpis.forecastFinishDay, 1)}
+              </div>
+              <div className="text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+                {kpis.forecastDelayDays > 0.05
+                  ? `+${formatNumberFa(kpis.forecastDelayDays, 1)} روز تاخیر`
+                  : kpis.forecastDelayDays < -0.05
+                  ? `${formatNumberFa(Math.abs(kpis.forecastDelayDays), 1)} روز تعجیل`
+                  : 'مطابق برنامه ۱۸ روزه'}
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span>نرخ پیشرفت واقعی (Burn Rate): {formatNumberFa(kpis.burnRatePctPerDay, 2)}٪ / روز</span>
+              <span>مبنا: {formatNumberFa(state.totalDurationDays)} روز</span>
+            </div>
+          </div>
+
+          {/* KPI 4: Man-Hours (Actual vs Planned vs Remaining) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">نفر-ساعت تجمعی واقعی در برابر مبنا</span>
+              <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                کل: {formatNumberFa(kpis.totalBaselineHours)} نفر-ساعت
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                {formatNumberFa(kpis.totalActualHours)}
+              </div>
+              <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                باقیمانده: <span className="font-bold text-blue-700 dark:text-blue-400">{formatNumberFa(kpis.remainingHours)}</span>
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span>میانگین مصرف روزانه: {formatNumberFa(kpis.burnRateHoursPerDay)} نفر-ساعت</span>
+              <span>
+                ویرایش دستی: {formatNumberFa(kpis.manualOverrideCount)} ردیف
+              </span>
+            </div>
+          </div>
+
+          {/* KPI 5: Site Manpower Today vs Peak */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">حاضرین سایت امروز و نسبت به اوج (Peak)</span>
+              <Users className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                {formatNumberFa(kpis.manpowerTodayTotal)} <span className="text-sm font-medium text-slate-500">نفر</span>
+              </div>
+              <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                نسبت به اوج ({formatNumberFa(kpis.manpowerPeakTotal)}):{' '}
+                <span className="font-bold text-slate-900 dark:text-white">{formatPercentFa(kpis.manpowerPeakRatioPct, 0)}</span>
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span>
+                پیمانکاری: <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayContractor)}</strong> · سازمانی:{' '}
+                <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayInternal)}</strong>
+              </span>
+              <span className={manpowerDelta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                {manpowerDelta >= 0 ? '+' : '−'}
+                {formatNumberFa(Math.abs(manpowerDelta))} نسبت به دیروز
+              </span>
+            </div>
+          </div>
+
+          {/* KPI 6: HSE Safety & Weather */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="font-medium">ایمنی HSE و شرایط جوی سایت نی‌ریز</span>
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-3">
+              <div className="text-3xl font-extrabold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {formatNumberFa(kpis.safeDaysStreak)}{' '}
+                <span className="text-sm font-medium text-slate-600 dark:text-slate-400">روز بدون حادثه</span>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                حادثه: {formatNumberFa(kpis.totalIncidents)} · شبه‌حادثه: {formatNumberFa(kpis.totalNearMisses)}
+              </div>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <CloudSun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                {kpis.weatherCondition}
+              </span>
+              <span>
+                دما: {toPersianDigits(kpis.tempMin)}° تا {toPersianDigits(kpis.tempMax)}°C · باد {formatNumberFa(kpis.windSpeedKmh)} km/h
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* S-Curve & Daily Burn Rate Interactive Combo Chart */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              منحنی پیشرفت تجمعی (S-Curve) و نرخ اجرای روزانه (Burn Rate)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              مقایسه برنامه مبنا، برنامه بازنگری‌شده، پیشرفت واقعی، خط پیش‌بینی اتمام و میله‌های سرعت اجرای روزانه
+            </p>
+          </div>
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 self-start"
+            role="group"
+            aria-label="واحد نمایش نمودار منحنی S"
+          >
+            <button
+              type="button"
+              onClick={() => setChartUnit('pct')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chartUnit === 'pct'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              درصد پیشرفت (٪)
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartUnit('hours')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                chartUnit === 'hours'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              نفر-ساعت (Man-Hours)
+            </button>
+          </div>
+        </div>
+
+        <div className="h-[360px] w-full" dir="ltr">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={sCurve} margin={{ top: 28, right: 18, left: 10, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+              <XAxis
+                dataKey="day"
+                tick={{ fill: axisColor, fontSize: 11 }}
+                tickFormatter={(d) => `روز ${toPersianDigits(d)}`}
+              />
+              <YAxis
+                yAxisId="cum"
+                orientation="left"
+                tick={{ fill: axisColor, fontSize: 11 }}
+                domain={chartUnit === 'pct' ? [0, 100] : [0, 'auto']}
+                tickFormatter={(v) =>
+                  chartUnit === 'pct' ? `${toPersianDigits(v)}%` : formatNumberFa(v)
+                }
+              />
+              <YAxis
+                yAxisId="daily"
+                orientation="right"
+                tick={{ fill: axisColor, fontSize: 11 }}
+                tickFormatter={(v) =>
+                  chartUnit === 'pct' ? `${toPersianDigits(v)}%` : formatNumberFa(v)
+                }
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: tooltipBg,
+                  borderColor: tooltipBorder,
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  direction: 'rtl',
+                  textAlign: 'right',
+                }}
+                labelFormatter={(label) => {
+                  const pt = sCurve.find((p) => p.day === Number(label));
+                  return `روز ${toPersianDigits(String(label ?? ''))} (${toPersianDigits(pt?.dateJalali ?? '')})`;
+                }}
+                formatter={(value: unknown, name?: string | number) => {
+                  const labelName = String(name ?? '');
+                  if (value === null || value === undefined) return ['—', labelName];
+                  const num = Number(value);
+                  const formatted =
+                    chartUnit === 'pct' ? formatPercentFa(num, 1) : `${formatNumberFa(num)} نفر-ساعت`;
+                  return [formatted, labelName];
+                }}
+              />
+              <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+              <ReferenceLine
+                yAxisId="cum"
+                x={Math.min(filters.reportDay, state.currentReportDay)}
+                stroke="#0284C7"
+                strokeDasharray="4 4"
+                label={{
+                  value: `روز گزارش (${toPersianDigits(Math.min(filters.reportDay, state.currentReportDay))})`,
+                  fill: '#0284C7',
+                  fontSize: 11,
+                  position: 'top',
+                  offset: 8,
+                }}
+              />
+              <Bar
+                yAxisId="daily"
+                dataKey={chartUnit === 'pct' ? 'dailyActualPct' : 'dailyActualHours'}
+                name={chartUnit === 'pct' ? 'پیشرفت روزانه واقعی (%)' : 'نفر-ساعت روزانه واقعی'}
+                fill={isDark ? '#1D4ED8' : '#93C5FD'}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+              />
+              <Line
+                yAxisId="cum"
+                type="monotone"
+                dataKey={chartUnit === 'pct' ? 'baselinePct' : 'baselineHours'}
+                name="برنامه مبنا (Baseline)"
+                stroke="#475569"
+                strokeWidth={2}
+                dot={false}
+              />
+              <Line
+                yAxisId="cum"
+                type="monotone"
+                dataKey={chartUnit === 'pct' ? 'revisedPct' : 'revisedHours'}
+                name="برنامه بازنگری‌شده (Revised)"
+                stroke="#D97706"
+                strokeWidth={2}
+                strokeDasharray="5 3"
+                dot={false}
+              />
+              <Line
+                yAxisId="cum"
+                type="monotone"
+                dataKey={chartUnit === 'pct' ? 'actualPct' : 'actualHours'}
+                name="پیشرفت واقعی (Actual)"
+                stroke="#059669"
+                strokeWidth={3}
+                dot={{ r: 3.5, fill: '#059669' }}
+                connectNulls={false}
+              />
+              <Line
+                yAxisId="cum"
+                type="monotone"
+                dataKey={chartUnit === 'pct' ? 'forecastPct' : 'forecastHours'}
+                name="پیش‌بینی اتمام (Forecast)"
+                stroke="#DC2626"
+                strokeWidth={2.5}
+                strokeDasharray="6 4"
+                dot={false}
+                connectNulls
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      </section>
+
+      {/* Bottom 2-Column Operational Brief: Top 5 Critical Watchlist + Executive Summary & Achievements */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                گلوگاه‌های بحرانی و فعالیت‌های دارای بیشترین انحراف
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                مرتب‌شده بر اساس بیشترین انحراف منفی نسبت به برنامه مبنا
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onNavigateCritical}
+              className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              مشاهده و ویرایش همه فعالیت‌ها
+            </button>
+          </div>
+          <div className="overflow-x-auto flex-1">
+            <table className="w-full text-xs text-right border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pl-3 font-medium">فعالیت و کد WBS</th>
+                  <th className="py-2.5 px-2 font-medium text-center">برنامه</th>
+                  <th className="py-2.5 px-2 font-medium text-center">واقعی</th>
+                  <th className="py-2.5 px-2 font-medium text-center">انحراف</th>
+                  <th className="py-2.5 pr-2 font-medium text-center">وضعیت</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {topDelayedTasks.map((t) => {
+                  const variance = Math.round((t.percentComplete - t.plannedPercentAtDay10) * 10) / 10;
+                  return (
+                    <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 pl-3">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                          {t.taskName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          {toPersianDigits(t.wbs)} · {DISCIPLINE_LABELS[t.discipline]} · {t.area}
+                          {t.critical ? ' · مسیر بحرانی' : ''}
+                          {t.isManualOverride ? ' · ویرایش دستی' : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 px-2 text-center tabular-nums text-slate-600 dark:text-slate-300">
+                        {formatPercentFa(t.plannedPercentAtDay10, 0)}
+                      </td>
+                      <td className="py-3 px-2 text-center tabular-nums font-semibold text-slate-900 dark:text-white">
+                        {formatPercentFa(t.percentComplete, 0)}
+                      </td>
+                      <td
+                        className={`py-3 px-2 text-center tabular-nums font-bold ${
+                          variance < -5
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : variance < -2
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {formatSignedPercentFa(variance, 1)}
+                      </td>
+                      <td className="py-3 pr-2 text-center whitespace-nowrap">
+                        <span
+                          className={`text-xs font-medium ${
+                            t.status === 'delayed' || t.status === 'halted'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : t.status === 'attention'
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {STATUS_LABELS[t.status]}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between gap-5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                خلاصه مدیریتی روز گزارش
+              </h3>
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            </div>
+            <p className="text-sm leading-7 text-slate-700 dark:text-slate-300">
+              {state.executiveSummaryNote}
+            </p>
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3">
+              دستاوردهای فنی اخیر ثبت‌شده (آیتم‌های مهم)
+            </h4>
+            <ul className="space-y-2.5">
+              {state.achievements.slice(0, 3).map((ach) => (
+                <li key={ach.id} className="flex items-start gap-2.5 text-xs">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">{ach.title}</div>
+                    <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                      روز {toPersianDigits(ach.day)} · {ach.area} / {DISCIPLINE_LABELS[ach.discipline]} — {ach.impactNote}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "NGHSCO Overhaul Command Center",
+  "description": "پلتفرم جامع مدیریت، پایش و تحلیل تعمیرات اساسی (اورهال) واحد احیای مستقیم مجتمع فولاد غدیر نی‌ریز (تکنولوژی PERED) با قابلیت ورود داده MS Project، ویرایش دستی، گزارش‌های چاپی A4 و تولید فایل اکسل داشبورد ۳ لایه.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
