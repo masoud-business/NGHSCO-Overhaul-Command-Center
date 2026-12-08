@@ -1,7 +1,7 @@
 import { createInitialProjectState } from '../data/seedData';
 import type { OverhaulProjectState } from '../types/overhaul';
 
-export const STORAGE_KEY = 'nghsco_overhaul_command_center_v1';
+export const STORAGE_KEY = 'nghsco_overhaul_command_center_v2';
 export const THEME_STORAGE_KEY = 'nghsco_overhaul_theme_v1';
 
 export function loadProjectState(): OverhaulProjectState {
@@ -17,6 +17,18 @@ export function loadProjectState(): OverhaulProjectState {
       ...base,
       ...parsed,
       tasks: parsed.tasks,
+      supervisors:
+        Array.isArray(parsed.supervisors) && parsed.supervisors.length > 0
+          ? parsed.supervisors
+          : base.supervisors,
+      dataSheetRows:
+        Array.isArray(parsed.dataSheetRows) && parsed.dataSheetRows.length > 0
+          ? parsed.dataSheetRows
+          : base.dataSheetRows,
+      coordinationStages:
+        Array.isArray(parsed.coordinationStages) && parsed.coordinationStages.length > 0
+          ? parsed.coordinationStages
+          : base.coordinationStages,
       dailyProgress:
         Array.isArray(parsed.dailyProgress) && parsed.dailyProgress.length > 0
           ? parsed.dailyProgress
@@ -75,6 +87,18 @@ export function parseProjectBackupJson(jsonText: string): OverhaulProjectState {
     ...base,
     ...candidate,
     tasks: candidate.tasks,
+    supervisors:
+      Array.isArray(candidate.supervisors) && candidate.supervisors.length > 0
+        ? candidate.supervisors
+        : base.supervisors,
+    dataSheetRows:
+      Array.isArray(candidate.dataSheetRows) && candidate.dataSheetRows.length > 0
+        ? candidate.dataSheetRows
+        : base.dataSheetRows,
+    coordinationStages:
+      Array.isArray(candidate.coordinationStages) && candidate.coordinationStages.length > 0
+        ? candidate.coordinationStages
+        : base.coordinationStages,
     dailyProgress:
       Array.isArray(candidate.dailyProgress) && candidate.dailyProgress.length > 0
         ? candidate.dailyProgress

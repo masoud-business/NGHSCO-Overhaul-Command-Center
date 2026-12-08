@@ -1,10 +1,23 @@
-import React, { useRef, useState } from 'react';
-import { CheckCircle2, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
+  Rocket,
+  Upload,
+  X,
+} from 'lucide-react';
 import type {
   ColumnMapping,
   MspImportPreview,
+  OverhaulProjectState,
   OverhaulTask,
 } from '../types/overhaul';
+import {
+  buildFreshProjectFromMspBaseline,
+  type FreshBaselineOptions,
+} from '../utils/baselineBuilder';
 import {
   MSP_EXPORT_MAP_FIELDS,
   buildSampleMspCsvString,
@@ -15,25 +28,53 @@ import {
 } from '../utils/mspParser';
 import { formatNumberFa, formatPercentFa } from '../utils/format';
 
+export type MspWizardMode = 'daily_sync' | 'fresh_baseline';
+
 interface MspImportModalProps {
   isOpen: boolean;
-  existingTasks: OverhaulTask[];
+  initialMode?: MspWizardMode;
+  projectState: OverhaulProjectState;
   onClose: () => void;
   onConfirmImport: (tasks: OverhaulTask[], fileName: string) => void;
+  onConfirmFreshBaseline: (nextState: OverhaulProjectState) => void;
 }
 
 export const MspImportModal: React.FC<MspImportModalProps> = ({
   isOpen,
-  existingTasks,
+  initialMode = 'daily_sync',
+  projectState,
   onClose,
   onConfirmImport,
+  onConfirmFreshBaseline,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<MspWizardMode>(initialMode);
   const [preview, setPreview] = useState<MspImportPreview | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
   const [preserveOverrides, setPreserveOverrides] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Fresh Baseline Reset options
+  const [projectName, setProjectName] = useState(projectState.projectName);
+  const [plantUnit, setPlantUnit] = useState(projectState.plantUnit);
+  const [startDateJalali, setStartDateJalali] = useState(projectState.startDateJalali || '1405/10/01');
+  const [totalDurationDays, setTotalDurationDays] = useState(projectState.totalDurationDays || 18);
+  const [currentReportDay, setCurrentReportDay] = useState(1);
+  const [zeroOutActuals, setZeroOutActuals] = useState(true);
+  const [keepSupervisors, setKeepSupervisors] = useState(true);
+  const [keepContractors, setKeepContractors] = useState(true);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setProjectName(projectState.projectName);
+      setPlantUnit(projectState.plantUnit);
+      setStartDateJalali(projectState.startDateJalali || '1405/10/01');
+      setTotalDurationDays(projectState.totalDurationDays || 18);
+      setCurrentReportDay(1);
+    }
+  }, [isOpen, initialMode, projectState]);
 
   if (!isOpen) return null;
 
@@ -56,14 +97,18 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
 
   const handleLoadSampleMsp = () => {
     setErrorMsg('');
-    const csv = buildSampleMspCsvString(existingTasks);
-    const parsed = parseCsvText(csv, 'Overhaul_1405_09_10_Evening_Sync.csv');
+    const csv = buildSampleMspCsvString(projectState.tasks);
+    const sampleName =
+      mode === 'fresh_baseline'
+        ? 'Overhaul_Baseline_Clean_Start.csv'
+        : 'Overhaul_1405_09_10_Evening_Sync.csv';
+    const parsed = parseCsvText(csv, sampleName);
     setPreview(parsed);
     setMapping(parsed.suggestedMapping);
   };
 
   const handleDownloadSampleTemplate = () => {
-    const csv = buildSampleMspCsvString(existingTasks);
+    const csv = buildSampleMspCsvString(projectState.tasks);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -81,10 +126,38 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
       setErrorMsg('نگاشت ستون «نام فعالیت (Task Name)» برای ادامه الزامی است.');
       return;
     }
+
+    if (mode === 'fresh_baseline') {
+      const converted = convertMappedRowsToTasks(preview.rawRows, mapping, [], false);
+      if (converted.length === 0) {
+        setErrorMsg('هیچ ردیف فعالی از فایل Baseline استخراج نشد.');
+        return;
+      }
+      const opts: FreshBaselineOptions = {
+        projectName,
+        plantUnit,
+        overhaulCycle: `دوره تعمیرات اساسی (${totalDurationDays} روزه)`,
+        startDateJalali,
+        totalDurationDays,
+        currentReportDay: zeroOutActuals ? 1 : currentReportDay,
+        fileName: preview.fileName,
+        zeroOutActuals,
+        keepSupervisors,
+        keepContractors,
+      };
+      const freshState = buildFreshProjectFromMspBaseline(converted, projectState, opts);
+      onConfirmFreshBaseline(freshState);
+      setPreview(null);
+      setMapping(null);
+      setErrorMsg('');
+      onClose();
+      return;
+    }
+
     const converted = convertMappedRowsToTasks(
       preview.rawRows,
       mapping,
-      existingTasks,
+      projectState.tasks,
       preserveOverrides
     );
     if (converted.length === 0) {
@@ -110,10 +183,10 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
         <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 id="msp-wizard-title" className="text-base font-bold text-slate-900 dark:text-white">
-              ویزارد ورود داده MS Project و تطبیق ستون‌ها (Column Mapping)
+              ویزارد ورود داده MS Project و پایه‌گذاری MSP Baseline
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              پشتیبانی مستقیم از فایل‌های Excel (.xlsx)، CSV (UTF-8) و MS Project XML (.xml) در مرورگر بدون نیاز به اینترنت
+              پشتیبانی مستقیم از فایل‌های Excel (.xlsx)، CSV (UTF-8) و MS Project XML (.xml) — بدون نیاز به اینترنت
             </p>
           </div>
           <button
@@ -126,7 +199,47 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+        {/* Mode Switcher Tabs */}
+        <div className="px-6 pt-4 pb-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMode('daily_sync')}
+              className={`flex items-center gap-3 p-3 rounded-lg border text-right transition-colors cursor-pointer ${
+                mode === 'daily_sync'
+                  ? 'border-blue-600 dark:border-blue-400 bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-white'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div>
+                <div className="text-xs font-bold">همگام‌سازی روزانه (Daily MSP Sync)</div>
+                <div className="text-[11px] opacity-80 mt-0.5">
+                  به‌روزرسانی پیشرفت فعالیت‌ها با حفظ ویرایش‌های دستی قبلی
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('fresh_baseline')}
+              className={`flex items-center gap-3 p-3 rounded-lg border text-right transition-colors cursor-pointer ${
+                mode === 'fresh_baseline'
+                  ? 'border-emerald-600 dark:border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 text-slate-900 dark:text-white'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Rocket className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div>
+                <div className="text-xs font-bold">شروع پروژه جدید از MSP Baseline (شروع از صفر)</div>
+                <div className="text-[11px] opacity-80 mt-0.5">
+                  بازسازی کامل منحنی S، شیت Data و برنامه مبنا از فایل جدید
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-5 max-h-[68vh] overflow-y-auto">
           {errorMsg && (
             <div
               role="alert"
@@ -136,16 +249,97 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
             </div>
           )}
 
+          {/* Fresh Baseline Configuration Card */}
+          {mode === 'fresh_baseline' && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-3">
+              <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                تنظیمات پایه‌گذاری پروژه جدید از MSP Baseline
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    عنوان پروژه جدید
+                  </label>
+                  <input
+                    type="text"
+                    value={projectName}
+                    onChange={(e) => setProjectName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    تاریخ شروع (شمسی)
+                  </label>
+                  <input
+                    type="text"
+                    value={startDateJalali}
+                    onChange={(e) => setStartDateJalali(e.target.value)}
+                    placeholder="1405/10/01"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    مدت کل برنامه (روز)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={totalDurationDays}
+                    onChange={(e) => setTotalDurationDays(Math.max(1, Number(e.target.value) || 18))}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={zeroOutActuals}
+                    onChange={(e) => setZeroOutActuals(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    صفر کردن پیشرفت واقعی و شروع تمیز از روز ۱ (۰٪)
+                  </span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keepSupervisors}
+                    onChange={(e) => setKeepSupervisors(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span className="text-slate-700 dark:text-slate-300">حفظ لیست ناظران فعلی</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keepContractors}
+                    onChange={(e) => setKeepContractors(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span className="text-slate-700 dark:text-slate-300">حفظ لیست پیمانکاران فعلی</span>
+                </label>
+              </div>
+            </div>
+          )}
+
           {/* Step 1: File Upload or Sample Test */}
           {!preview ? (
             <div className="space-y-4">
-              <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-8 text-center">
+              <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-7 text-center">
                 <FileSpreadsheet
                   className="w-10 h-10 text-blue-700 dark:text-blue-400 mx-auto mb-3"
                   aria-hidden="true"
                 />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  فایل خروجی MS Project خود را انتخاب کنید
+                  {mode === 'fresh_baseline'
+                    ? 'فایل MSP Baseline جدید را برای شروع پروژه از ابتدا انتخاب کنید'
+                    : 'فایل خروجی روزانه MS Project خود را انتخاب کنید'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-lg mx-auto">
                   فایل‌های خروجی گرفته‌شده با فرمت <span className="font-mono-num">.xlsx</span>،{' '}
@@ -178,7 +372,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                    آزمایش فوری با فایل نمونه خروجی MSP
+                    آزمایش فوری با فایل نمونه MSP
                   </button>
                   <button
                     type="button"
@@ -313,7 +507,9 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                             {mapping?.baselineWork ? String(row[mapping.baselineWork] ?? '—') : '—'}
                           </td>
                           <td className="py-2 px-2 tabular-nums">
-                            {mapping?.percentComplete
+                            {mode === 'fresh_baseline' && zeroOutActuals
+                              ? '۰٪ (شروع صفر)'
+                              : mapping?.percentComplete
                               ? formatPercentFa(parsePercent(row[mapping.percentComplete]), 0)
                               : '۰٪'}
                           </td>
@@ -324,23 +520,24 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                 </div>
               </div>
 
-              {/* Manual Override Preservation Option */}
-              <label className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={preserveOverrides}
-                  onChange={(e) => setPreserveOverrides(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300"
-                />
-                <div className="text-xs">
-                  <div className="font-bold text-slate-900 dark:text-white">
-                    حفظ ویرایش‌های دستی فعلی (Manual Override Coexistence)
+              {mode === 'daily_sync' && (
+                <label className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preserveOverrides}
+                    onChange={(e) => setPreserveOverrides(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300"
+                  />
+                  <div className="text-xs">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      حفظ ویرایش‌های دستی فعلی (Manual Override Coexistence)
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-400 mt-0.5">
+                      ردیف‌هایی که قبلاً توسط کاربر دستی اصلاح شده‌اند حفظ می‌شوند و مقدار جدید MSP در پس‌زمینه جهت مقایسه و بازگردانی ذخیره می‌گردد.
+                    </div>
                   </div>
-                  <div className="text-slate-600 dark:text-slate-400 mt-0.5">
-                    ردیف‌هایی که قبلاً توسط کاربر دستی اصلاح شده‌اند حفظ می‌شوند و مقدار جدید MSP در پس‌زمینه جهت مقایسه و بازگردانی ذخیره می‌گردد.
-                  </div>
-                </div>
-              </label>
+                </label>
+              )}
             </div>
           )}
         </div>
@@ -358,9 +555,15 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
             <button
               type="button"
               onClick={handleConfirm}
-              className="px-5 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
+              className={`px-5 py-2 text-xs font-semibold rounded-lg text-white cursor-pointer ${
+                mode === 'fresh_baseline'
+                  ? 'bg-emerald-700 hover:bg-emerald-800'
+                  : 'bg-blue-700 hover:bg-blue-800'
+              }`}
             >
-              تایید نگاشت و همگام‌سازی داده‌های MSP
+              {mode === 'fresh_baseline'
+                ? 'اعمال MSP Baseline و شروع پروژه جدید از ابتدا'
+                : 'تایید نگاشت و همگام‌سازی داده‌های MSP'}
             </button>
           )}
         </div>

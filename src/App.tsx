@@ -2,20 +2,30 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   BarChart3,
+  Cpu,
   FileSpreadsheet,
+  FolderCog,
   GitBranch,
   LayoutDashboard,
   Menu,
   Moon,
+  PieChart as PieChartIcon,
   Printer,
+  SlidersHorizontal,
   Sun,
+  Table2,
   Upload,
   Users,
+  Workflow,
   X,
 } from 'lucide-react';
 import { createInitialProjectState } from './data/seedData';
+import { ATTACHED_EXCEL_DATA_SHEET } from './data/realDataSheet';
 import type {
+  CoordinationStage,
   DailyAchievement,
+  DailyDataSheetRow,
+  DailyProgressRecord,
   DelayIssueItem,
   Discipline,
   ExecutiveDirective,
@@ -24,6 +34,8 @@ import type {
   OverhaulProjectState,
   OverhaulTask,
   PlantArea,
+  SupervisorProfile,
+  UserPreferences,
 } from './types/overhaul';
 import {
   computeAreaBreakdown,
@@ -40,33 +52,55 @@ import {
   DISCIPLINE_LABELS,
   DISCIPLINE_LIST,
   formatNumberFa,
+  setGlobalNumeralSystem,
   toPersianDigits,
 } from './utils/format';
 import {
-  THEME_STORAGE_KEY,
-  loadProjectState,
-  saveProjectState,
-} from './utils/storage';
+  applyUserPreferencesToDom,
+  loadUserPreferences,
+  saveUserPreferences,
+} from './utils/preferences';
+import { loadProjectState, saveProjectState } from './utils/storage';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
+import { AnalyticsChartsGallery } from './components/AnalyticsChartsGallery';
 import { MatrixAnalytics } from './components/MatrixAnalytics';
+import { DataSheetEditor } from './components/DataSheetEditor';
+import { CoordinationFlowchart } from './components/CoordinationFlowchart';
 import { CriticalPathModule } from './components/CriticalPathModule';
 import { ManpowerModule } from './components/ManpowerModule';
 import { ParetoDirectivesModule } from './components/ParetoDirectivesModule';
+import { ProjectSetupHub } from './components/ProjectSetupHub';
+import { AiAnalysisHub } from './components/AiAnalysisHub';
 import { PrintExportStudio } from './components/PrintExportStudio';
-import { MspImportModal } from './components/MspImportModal';
+import { MspImportModal, type MspWizardMode } from './components/MspImportModal';
+import { UserSettingsModal, type SettingsModalTab } from './components/UserSettingsModal';
 
-const NAV_ITEMS: Array<{
+interface NavItemDef {
   id: NavTab;
+  group: 'analytics' | 'operations' | 'exports';
   label: string;
   shortDesc: string;
   icon: React.FC<{ className?: string }>;
-}> = [
-  { id: 'executive', label: 'اتاق فرمان مدیریتی', shortDesc: 'KPIها و منحنی S', icon: LayoutDashboard },
-  { id: 'matrix', label: 'ماتریس گرایش و ناحیه', shortDesc: 'عملکرد و Heatmap', icon: BarChart3 },
-  { id: 'critical', label: 'مسیر بحرانی و MSP', shortDesc: 'ویرایش دستی و آیتم‌ها', icon: GitBranch },
-  { id: 'manpower', label: 'نیروی انسانی و پیمانکاران', shortDesc: 'حضور و بهره‌وری', icon: Users },
-  { id: 'pareto', label: 'پارتو مشکلات و مصوبات', shortDesc: 'تاخیرات و مدیرعامل', icon: AlertOctagon },
-  { id: 'studio', label: 'استودیو چاپ و اکسل', shortDesc: '۴ قالب A4 و اکسل ۳ لایه', icon: Printer },
+}
+
+const NAV_GROUPS: Array<{ id: NavItemDef['group']; title: string }> = [
+  { id: 'analytics', title: 'پایش و تحلیل مدیریتی' },
+  { id: 'operations', title: 'پایه‌گذاری و ویرایش داده‌ها' },
+  { id: 'exports', title: 'هوش مصنوعی و خروجی‌ها' },
+];
+
+const NAV_ITEMS: NavItemDef[] = [
+  { id: 'executive', group: 'analytics', label: 'اتاق فرمان مدیریتی', shortDesc: 'KPIها، دونات و S-Curve', icon: LayoutDashboard },
+  { id: 'charts', group: 'analytics', label: 'گالری چارت‌ها و تحلیل بصری', shortDesc: '۸ نمودار زنده مدیریتی', icon: PieChartIcon },
+  { id: 'matrix', group: 'analytics', label: 'ماتریس گرایش و ناحیه', shortDesc: 'رادار، واگرایی و Heatmap', icon: BarChart3 },
+  { id: 'coordination', group: 'analytics', label: 'سامانه هماهنگی اورهال', shortDesc: 'فلوچارت PERED و PTW', icon: Workflow },
+  { id: 'setup', group: 'operations', label: 'پایه‌گذاری، ناظران و فایل خام', shortDesc: 'MSP Baseline و متغیرها', icon: FolderCog },
+  { id: 'datasheet', group: 'operations', label: 'ثبت و ویرایش شیت Data', shortDesc: '۲۹ ستون اکسل روزانه', icon: Table2 },
+  { id: 'critical', group: 'operations', label: 'مسیر بحرانی و MSP', shortDesc: 'ویرایش دستی فعالیت‌ها', icon: GitBranch },
+  { id: 'manpower', group: 'operations', label: 'نیروی انسانی و پیمانکاران', shortDesc: 'حضور و بهره‌وری', icon: Users },
+  { id: 'pareto', group: 'operations', label: 'پارتو مشکلات و مصوبات', shortDesc: 'تاخیرات و مدیرعامل', icon: AlertOctagon },
+  { id: 'ai', group: 'exports', label: 'مرکز تحلیل هوش مصنوعی', shortDesc: 'چندمدله + تحلیل آفلاین', icon: Cpu },
+  { id: 'studio', group: 'exports', label: 'استودیو PDF و اکسل نموداردار', shortDesc: 'دانلود PDF و اکسل ۳ لایه', icon: Printer },
 ];
 
 export default function App() {
@@ -77,31 +111,27 @@ export default function App() {
     discipline: 'ALL',
     area: 'ALL',
   });
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
-    } catch {
-      return false;
-    }
+  const [preferences, setPreferences] = useState<UserPreferences>(() => {
+    const prefs = loadUserPreferences();
+    setGlobalNumeralSystem(prefs.numeralSystem);
+    return prefs;
   });
   const [isMspModalOpen, setIsMspModalOpen] = useState(false);
+  const [mspModalMode, setMspModalMode] = useState<MspWizardMode>('daily_sync');
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('display');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
 
-  // Sync dark mode class on <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (isDark) root.classList.add('dark');
-    else root.classList.remove('dark');
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
-    } catch {
-      // ignore
-    }
-  }, [isDark]);
+  const isDark = preferences.themeMode === 'dark';
 
-  // Auto-persist project state to localStorage
+  useEffect(() => {
+    setGlobalNumeralSystem(preferences.numeralSystem);
+    applyUserPreferencesToDom(preferences);
+    saveUserPreferences(preferences);
+  }, [preferences]);
+
   useEffect(() => {
     saveProjectState(projectState);
   }, [projectState]);
@@ -110,10 +140,20 @@ export default function App() {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 4500);
+    }, 5000);
   };
 
-  // Pure analytical derivations (always reactive to filters, MSP imports, and manual overrides)
+  const openMspModal = (mode: MspWizardMode) => {
+    setMspModalMode(mode);
+    setIsMspModalOpen(true);
+  };
+
+  const openSettingsModal = (tab: SettingsModalTab) => {
+    setSettingsInitialTab(tab);
+    setIsSettingsOpen(true);
+  };
+
+  // Pure analytical derivations
   const kpis = useMemo(
     () => computeExecutiveKpis(projectState, filters),
     [projectState, filters]
@@ -144,6 +184,40 @@ export default function App() {
   );
 
   // --- State mutation handlers ---
+  const handleUpdateProjectMeta = (patch: Partial<OverhaulProjectState>) => {
+    setProjectState((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.currentReportDay && patch.currentReportDay !== prev.currentReportDay) {
+        setFilters((f) => ({ ...f, reportDay: patch.currentReportDay! }));
+      }
+      return next;
+    });
+  };
+
+  const handleUpdateSupervisors = (supervisors: SupervisorProfile[]) => {
+    setProjectState((prev) => ({ ...prev, supervisors }));
+  };
+
+  const handleUpdateDailyProgress = (dailyProgress: DailyProgressRecord[]) => {
+    setProjectState((prev) => ({ ...prev, dailyProgress }));
+  };
+
+  const handleUpdateDataSheetRows = (rows: DailyDataSheetRow[]) => {
+    setProjectState((prev) => ({ ...prev, dataSheetRows: rows }));
+  };
+
+  const handleResetDataSheet = () => {
+    setProjectState((prev) => ({
+      ...prev,
+      dataSheetRows: ATTACHED_EXCEL_DATA_SHEET.map((r) => ({ ...r })),
+    }));
+    showNotice('شیت Data به مقادیر اصلی فایل اکسل پیوست (Overhaul_1405-_Daily_Report.xlsx) بازنشانی شد.');
+  };
+
+  const handleUpdateCoordinationStages = (stages: CoordinationStage[]) => {
+    setProjectState((prev) => ({ ...prev, coordinationStages: stages }));
+  };
+
   const handleUpdateTask = (
     taskId: string,
     patch: Partial<OverhaulTask>,
@@ -211,11 +285,32 @@ export default function App() {
       ...prev,
       tasks: importedTasks,
       mspFileName: fileName,
-      lastMspSyncAt: `1405/10/${String(prev.currentReportDay).padStart(2, '0')} — همگام‌سازی زنده`,
+      lastMspSyncAt: `${prev.dailyProgress.find((d) => d.day === prev.currentReportDay)?.dateJalali ?? prev.startDateJalali} — همگام‌سازی زنده`,
     }));
     showNotice(
       `فایل «${fileName}» با ${formatNumberFa(importedTasks.length)} فعالیت با موفقیت وارد و همگام‌سازی شد.`
     );
+  };
+
+  const handleConfirmFreshBaseline = (freshState: OverhaulProjectState) => {
+    setProjectState(freshState);
+    setFilters({
+      reportDay: freshState.currentReportDay,
+      discipline: 'ALL',
+      area: 'ALL',
+    });
+    showNotice(
+      `پروژه جدید «${freshState.projectName}» از فایل MSP Baseline (${freshState.mspFileName}) با ${formatNumberFa(freshState.tasks.length)} فعالیت از ابتدا پایه‌گذاری شد.`
+    );
+  };
+
+  const handleApplyImportedWorkbook = (nextState: OverhaulProjectState) => {
+    setProjectState(nextState);
+    setFilters({
+      reportDay: nextState.currentReportDay,
+      discipline: 'ALL',
+      area: 'ALL',
+    });
   };
 
   const handleUpdateAttendance = (
@@ -299,7 +394,7 @@ export default function App() {
     setDownloadingExcel(true);
     try {
       const fn = await generateThreeLayerExcelDashboard(projectState, filters);
-      showNotice(`فایل اکسل ۳ لایه (${fn}) تولید و دانلود شد.`);
+      showNotice(`فایل اکسل داشبورد نموداردار ۳ لایه (${fn}) تولید و دانلود شد.`);
     } catch {
       showNotice('خطا در تولید فایل اکسل.');
     } finally {
@@ -311,64 +406,85 @@ export default function App() {
     const fresh = createInitialProjectState();
     setProjectState(fresh);
     setFilters({ reportDay: fresh.currentReportDay, discipline: 'ALL', area: 'ALL' });
-    showNotice('تمامی داده‌ها به نسخه مرجع اورهال زمستان ۱۴۰۵ (۲۹,۴۵۶ نفر-ساعت) بازنشانی شد.');
+    showNotice('تمامی داده‌ها به نسخه مرجع اورهال زمستان ۱۴۰۵ بازنشانی شد.');
   };
 
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
   const activeDayDate =
-    projectState.dailyProgress.find((d) => d.day === filters.reportDay)?.dateJalali ?? '1405/10/10';
+    projectState.dailyProgress.find((d) => d.day === filters.reportDay)?.dateJalali ??
+    projectState.startDateJalali;
+
+  const numeralRenderKey = preferences.numeralSystem;
+
+  const renderGroupedNav = (onSelect?: () => void) => (
+    <div className="space-y-4">
+      {NAV_GROUPS.map((grp) => {
+        const items = NAV_ITEMS.filter((i) => i.group === grp.id);
+        return (
+          <div key={grp.id}>
+            <div className="px-3 mb-1.5 text-[10px] font-bold tracking-wide text-slate-400 dark:text-slate-500">
+              {grp.title}
+            </div>
+            <div className="space-y-0.5">
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      onSelect?.();
+                    }}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-right transition-colors cursor-pointer ${
+                      active
+                        ? 'nav-accent-active font-bold'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 font-medium'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs whitespace-nowrap truncate">{item.label}</div>
+                      <div className="text-[10px] opacity-70 truncate mt-0.5 font-normal">
+                        {item.shortDesc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div
+      key={numeralRenderKey}
+      className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+    >
       {/* Desktop Sidebar Navigation (RTL right-hand rail) */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
+      <aside className="no-print hidden lg:flex lg:flex-col lg:w-68 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
         {/* Brand Block */}
-        <div className="px-5 py-5 border-b border-slate-200 dark:border-slate-800">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
           <div className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
             NGHSCO Command
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            اورهال واحد احیای مستقیم (PERED)
-            <br />
-            مجتمع فولاد غدیر نی‌ریز
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed truncate">
+            {projectState.plantUnit}
           </div>
         </div>
 
-        {/* Navigation Links */}
-        <nav aria-label="ناوبری اصلی داشبورد" className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-right transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 font-bold'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 font-medium'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-blue-700 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
-                  }`}
-                />
-                <div className="min-w-0">
-                  <div className="text-xs whitespace-nowrap truncate">{item.label}</div>
-                  <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5 font-normal">
-                    {item.shortDesc}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+        {/* Grouped Navigation Links */}
+        <nav aria-label="ناوبری اصلی داشبورد" className="flex-1 p-2.5 overflow-y-auto">
+          {renderGroupedNav()}
         </nav>
 
         {/* Bottom Sidebar Utility Action */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
           <button
             type="button"
             disabled={downloadingExcel}
@@ -376,10 +492,10 @@ export default function App() {
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {downloadingExcel ? 'در حال ساخت اکسل...' : 'دانلود اکسل ۳ لایه (.xlsx)'}
+            {downloadingExcel ? 'در حال ساخت اکسل...' : 'اکسل داشبورد نموداردار (.xlsx)'}
           </button>
-          <div className="text-[10px] text-slate-500 dark:text-slate-400 text-center tabular-nums">
-            منبع: {projectState.mspFileName.slice(0, 26)}
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 text-center truncate tabular-nums">
+            {projectState.mspFileName}
           </div>
         </div>
       </aside>
@@ -404,29 +520,8 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs ${
-                      active
-                        ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 font-bold'
-                        : 'text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <nav className="flex-1 p-3 overflow-y-auto">
+              {renderGroupedNav(() => setMobileMenuOpen(false))}
             </nav>
           </div>
         </div>
@@ -446,8 +541,8 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                اورهال زمستان ۱۴۰۵
+              <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap truncate max-w-[220px]">
+                {projectState.projectName}
               </span>
               <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
                 /
@@ -458,10 +553,25 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setIsDark((prev) => !prev)}
+              onClick={() => openSettingsModal('display')}
+              aria-label="تنظیمات کاربری"
+              title="تنظیمات کاربری و راهنمای سرور هوش مصنوعی"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">تنظیمات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPreferences((p) => ({
+                  ...p,
+                  themeMode: p.themeMode === 'dark' ? 'light' : 'dark',
+                }))
+              }
               aria-label={isDark ? 'تغییر به تم روشن مدیریتی' : 'تغییر به حالت جلسه تاریک'}
               title={isDark ? 'تم روشن مدیریتی' : 'حالت نمایش جلسه (تاریک)'}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -471,16 +581,16 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setIsMspModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => openMspModal('daily_sync')}
+              className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              ورود داده MSP
+              ورود MSP / Baseline
             </button>
           </div>
         </header>
 
-        {/* Global Workspace Filter Toolbar (Report Day, Discipline, Area) */}
+        {/* Global Workspace Filter Toolbar */}
         <div className="no-print border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 px-4 sm:px-6 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -569,7 +679,7 @@ export default function App() {
             <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums flex items-center gap-2">
               <span>تاریخ گزارش: {toPersianDigits(activeDayDate)}</span>
               <span aria-hidden="true">·</span>
-              <span>حجم کار فیلترشده: {formatNumberFa(kpis.totalBaselineHours)} نفر-ساعت</span>
+              <span>حجم کار WBS: {formatNumberFa(kpis.totalBaselineHours)} نفر-ساعت</span>
             </div>
           </div>
         </div>
@@ -602,7 +712,25 @@ export default function App() {
               kpis={kpis}
               sCurve={sCurve}
               isDark={isDark}
+              chartAnimations={preferences.chartAnimations}
               onNavigateCritical={() => setActiveTab('critical')}
+              onNavigateDataSheet={() => setActiveTab('datasheet')}
+              onNavigateCoordination={() => setActiveTab('coordination')}
+            />
+          )}
+
+          {activeTab === 'charts' && (
+            <AnalyticsChartsGallery
+              state={projectState}
+              filters={filters}
+              sCurve={sCurve}
+              disciplines={disciplineMetrics}
+              areas={areaMetrics}
+              pareto={pareto}
+              productivity={productivity}
+              isDark={isDark}
+              chartAnimations={preferences.chartAnimations}
+              onNotify={showNotice}
             />
           )}
 
@@ -611,11 +739,40 @@ export default function App() {
               disciplines={disciplineMetrics}
               areas={areaMetrics}
               heatmap={heatmap}
+              dataSheetRows={projectState.dataSheetRows}
               filters={filters}
               isDark={isDark}
+              chartAnimations={preferences.chartAnimations}
               onSelectCellFilter={(discipline, area) =>
                 setFilters((f) => ({ ...f, discipline, area }))
               }
+            />
+          )}
+
+          {activeTab === 'datasheet' && (
+            <DataSheetEditor
+              rows={projectState.dataSheetRows}
+              onChangeRows={handleUpdateDataSheetRows}
+              onResetToAttachedExcel={handleResetDataSheet}
+            />
+          )}
+
+          {activeTab === 'coordination' && (
+            <CoordinationFlowchart
+              stages={projectState.coordinationStages}
+              onChangeStages={handleUpdateCoordinationStages}
+            />
+          )}
+
+          {activeTab === 'setup' && (
+            <ProjectSetupHub
+              state={projectState}
+              onUpdateProjectMeta={handleUpdateProjectMeta}
+              onUpdateSupervisors={handleUpdateSupervisors}
+              onUpdateDailyProgress={handleUpdateDailyProgress}
+              onApplyImportedWorkbook={handleApplyImportedWorkbook}
+              onOpenFreshBaselineModal={() => openMspModal('fresh_baseline')}
+              onNotify={showNotice}
             />
           )}
 
@@ -641,6 +798,7 @@ export default function App() {
               filters={filters}
               currentReportDay={projectState.currentReportDay}
               isDark={isDark}
+              chartAnimations={preferences.chartAnimations}
               onUpdateAttendance={handleUpdateAttendance}
             />
           )}
@@ -653,6 +811,7 @@ export default function App() {
               executiveSummaryNote={projectState.executiveSummaryNote}
               currentReportDay={projectState.currentReportDay}
               isDark={isDark}
+              chartAnimations={preferences.chartAnimations}
               onAddIssue={handleAddIssue}
               onDeleteIssue={handleDeleteIssue}
               onToggleIssueStatus={handleToggleIssueStatus}
@@ -662,6 +821,18 @@ export default function App() {
               onAddDirective={handleAddDirective}
               onToggleDirective={handleToggleDirective}
               onDeleteDirective={handleDeleteDirective}
+            />
+          )}
+
+          {activeTab === 'ai' && (
+            <AiAnalysisHub
+              state={projectState}
+              filters={filters}
+              onApplyToExecutiveNote={(note) => {
+                setProjectState((prev) => ({ ...prev, executiveSummaryNote: note }));
+                showNotice('متن تحلیل در یادداشت مدیریتی و گزارش PDF یک‌صفحه‌ای مدیرعامل ثبت شد.');
+              }}
+              onOpenAiSettings={() => openSettingsModal('ai_server')}
             />
           )}
 
@@ -691,12 +862,23 @@ export default function App() {
         </main>
       </div>
 
-      {/* MSP Import & Column Mapping Wizard Modal */}
+      {/* MSP Import & Baseline Fresh Start Wizard Modal */}
       <MspImportModal
         isOpen={isMspModalOpen}
-        existingTasks={projectState.tasks}
+        initialMode={mspModalMode}
+        projectState={projectState}
         onClose={() => setIsMspModalOpen(false)}
         onConfirmImport={handleConfirmMspImport}
+        onConfirmFreshBaseline={handleConfirmFreshBaseline}
+      />
+
+      {/* Standard & Advanced User Settings + Server AI Guide Modal */}
+      <UserSettingsModal
+        open={isSettingsOpen}
+        initialTab={settingsInitialTab}
+        preferences={preferences}
+        onChange={setPreferences}
+        onClose={() => setIsSettingsOpen(false)}
       />
     </div>
   );

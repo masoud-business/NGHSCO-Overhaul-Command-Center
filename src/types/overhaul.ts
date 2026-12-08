@@ -6,10 +6,15 @@ export type TaskStatus = 'completed' | 'on_track' | 'attention' | 'delayed' | 'h
 
 export type NavTab =
   | 'executive'
+  | 'charts'
   | 'matrix'
+  | 'datasheet'
+  | 'coordination'
   | 'critical'
   | 'manpower'
   | 'pareto'
+  | 'setup'
+  | 'ai'
   | 'studio';
 
 export type PrintTemplateId =
@@ -17,6 +22,82 @@ export type PrintTemplateId =
   | 'full_technical_daily'
   | 'manpower_contractor'
   | 'clean_data_export';
+
+export type AccentThemeId = 'cobalt' | 'emerald' | 'amber' | 'indigo' | 'slate';
+export type FontFamilySetting = 'vazirmatn' | 'tahoma' | 'system';
+export type FontScaleSetting = 'compact' | 'standard' | 'large' | 'presentation';
+export type ThemeModeSetting = 'light' | 'dark' | 'high_contrast';
+export type NumeralSystemSetting = 'persian' | 'latin';
+export type TableDensitySetting = 'comfortable' | 'compact';
+
+export interface UserPreferences {
+  themeMode: ThemeModeSetting;
+  accent: AccentThemeId;
+  fontFamily: FontFamilySetting;
+  fontScale: FontScaleSetting;
+  numeralSystem: NumeralSystemSetting;
+  tableDensity: TableDensitySetting;
+  chartAnimations: boolean;
+}
+
+/**
+ * Exact row structure mirroring EVERY column of the attached Excel `Data` sheet
+ * (Overhaul_1405-_Daily_Report.xlsx) for 100% manual registration and editing.
+ */
+export interface DailyDataSheetRow {
+  day: number;
+  dateJalali: string;
+  // Actual cumulative man-hours
+  overhaulActualHrs: number | null;
+  mechanicalActualHrs: number | null;
+  electricalActualHrs: number | null;
+  instrumentationActualHrs: number | null;
+  refractoryActualHrs: number | null;
+  coreActualHrs: number | null;
+  mhuActualHrs: number | null;
+  utilityActualHrs: number | null;
+  // Actual cumulative %
+  overhaulActualPct: number | null;
+  mechanicalActualPct: number | null;
+  electricalActualPct: number | null;
+  instrumentationActualPct: number | null;
+  refractoryActualPct: number | null;
+  coreActualPct: number | null;
+  mhuActualPct: number | null;
+  utilityActualPct: number | null;
+  // Planned cumulative man-hours
+  overhaulPlanHrs: number;
+  mechanicalPlanHrs: number;
+  electricalPlanHrs: number;
+  instrumentationPlanHrs: number;
+  refractoryPlanHrs: number;
+  corePlanHrs: number;
+  mhuPlanHrs: number;
+  utilityPlanHrs: number;
+  // Planned cumulative %
+  overhaulPlanPct: number;
+  overhaulPlanFixPct: number;
+  // Site weather
+  minTemp: number | null;
+  maxTemp: number | null;
+  weather: string;
+}
+
+export interface CoordinationStage {
+  id: string;
+  order: number;
+  title: string;
+  shortTitle: string;
+  leadDiscipline: Discipline | 'Operations' | 'HSE';
+  area: PlantArea | 'All';
+  progressPct: number;
+  status: 'completed' | 'active' | 'at_risk' | 'pending';
+  activePermits: number;
+  handoffFrom: string;
+  handoffTo: string;
+  coordinator: string;
+  blockerNote: string;
+}
 
 export interface MspOriginalSnapshot {
   taskName: string;
@@ -39,13 +120,13 @@ export interface OverhaulTask {
   taskName: string;
   discipline: Discipline;
   area: PlantArea;
-  baselineWork: number; // Man-hours
-  actualWork: number; // Man-hours executed to date
-  percentComplete: number; // 0 - 100
-  plannedPercentAtDay10: number; // 0 - 100 baseline plan at report day 10
-  startDay: number; // 1..18
-  finishDay: number; // 1..18
-  startDateStr: string; // Jalali date e.g. 1405/10/01
+  baselineWork: number;
+  actualWork: number;
+  percentComplete: number;
+  plannedPercentAtDay10: number;
+  startDay: number;
+  finishDay: number;
+  startDateStr: string;
   finishDateStr: string;
   critical: boolean;
   status: TaskStatus;
@@ -59,11 +140,11 @@ export interface OverhaulTask {
 }
 
 export interface DailyProgressRecord {
-  day: number; // 1..18
+  day: number;
   dateJalali: string;
-  baselineCumPct: number; // 0..100
-  revisedCumPct: number; // 0..100
-  actualCumPct: number | null; // null for future days
+  baselineCumPct: number;
+  revisedCumPct: number;
+  actualCumPct: number | null;
   dailyPlannedHours: number;
   dailyActualHours: number | null;
   weatherCondition: string;
@@ -97,7 +178,7 @@ export interface DelayIssueItem {
   title: string;
   discipline: Discipline;
   area: PlantArea;
-  impactHours: number; // Man-hours lost / delay impact
+  impactHours: number;
   severity: 'critical' | 'high' | 'medium';
   status: 'open' | 'mitigating' | 'resolved';
   owner: string;
@@ -124,14 +205,33 @@ export interface ExecutiveDirective {
   resolved: boolean;
 }
 
+export interface SupervisorProfile {
+  id: string;
+  code: string;
+  fullName: string;
+  roleTitle: string;
+  discipline: Discipline | 'Operations' | 'HSE' | 'Planning';
+  area: PlantArea | 'All';
+  shift: 'روزکار' | 'شیفت A' | 'شیفت B' | 'شب‌کار' | 'مقیم ۲۴ ساعته';
+  phone: string;
+  notes: string;
+}
+
 export interface OverhaulProjectState {
   projectName: string;
   plantUnit: string;
   overhaulCycle: string;
+  startDateJalali: string;
+  overhaulManager: string;
+  planningLead: string;
+  hseLead: string;
   totalDurationDays: number;
-  currentReportDay: number; // Default 10
+  currentReportDay: number;
   lastMspSyncAt: string;
   mspFileName: string;
+  supervisors: SupervisorProfile[];
+  dataSheetRows: DailyDataSheetRow[];
+  coordinationStages: CoordinationStage[];
   tasks: OverhaulTask[];
   dailyProgress: DailyProgressRecord[];
   manpowerLogs: DailyManpowerLog[];

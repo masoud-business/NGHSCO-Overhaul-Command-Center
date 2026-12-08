@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialProjectState } from '../data/seedData';
 import {
+  buildOfflineStoAuditReport,
   computeAreaBreakdown,
+  computeDataSheetSnapshot,
   computeDisciplineBreakdown,
   computeExecutiveKpis,
   computeHeatmapMatrix,
@@ -18,6 +20,7 @@ import {
   parseWorkHours,
   suggestColumnMapping,
 } from './mspParser';
+import { buildFreshProjectFromMspBaseline } from './baselineBuilder';
 
 test('seed dataset baseline man-hours strictly equals 29,456', () => {
   const state = createInitialProjectState();
@@ -176,3 +179,78 @@ test('MSP parser handles ISO-8601 duration, CSV round-trip, XML tasks, and manua
   assert.equal(persianMapping.discipline, 'گرایش');
   assert.equal(persianMapping.area, 'ناحیه');
 });
+
+test('Data Sheet snapshot computes exact attached Excel Day 13 metrics, Pie shares = 100%, Radar & Diverging Variance', () => {
+  const state = createInitialProjectState();
+  assert.equal(state.dataSheetRows.length, 18);
+
+  const snap = computeDataSheetSnapshot(state.dataSheetRows);
+  assert.equal(snap.activeDay, 13);
+  assert.equal(snap.activeDateJalali, '1405/10/02');
+  assert.equal(snap.overhaulActualHrs, 29628);
+  assert.equal(snap.overhaulPlanHrs, 29959);
+  assert.equal(snap.totalBaselinePlanHrs, 31767);
+  assert.equal(snap.overhaulActualPct, 92);
+  assert.equal(snap.overhaulPlanPct, 94);
+  assert.equal(snap.overhaulPlanFixPct, 92);
+  assert.equal(snap.variancePct, -2);
+  assert.equal(snap.disciplineDonuts.length, 4);
+  assert.equal(snap.areaDonuts.length, 3);
+  assert.equal(snap.radarSeries.length, 7);
+  assert.equal(snap.divergingVariance.length, 7);
+
+  // Verify Pie shares sum to ~100%
+  const discShareSum = snap.disciplinePie.reduce((s, d) => s + d.sharePct, 0);
+  const areaShareSum = snap.areaPie.reduce((s, a) => s + a.sharePct, 0);
+  assert.ok(discShareSum >= 99.8 && discShareSum <= 100.2, `discShareSum=${discShareSum}`);
+  assert.ok(areaShareSum >= 99.8 && areaShareSum <= 100.2, `areaShareSum=${areaShareSum}`);
+
+  // Verify Mechanical Day 13 exact numbers
+  const mech = snap.disciplineDonuts.find((d) => d.key === 'Mechanical');
+  assert.ok(mech);
+  assert.equal(mech.actualHrs, 23498);
+  assert.equal(mech.actualPct, 90);
+});
+
+test('Offline deterministic STO engineering audit produces structured Persian report without internet', () => {
+  const state = createInitialProjectState();
+  const report = buildOfflineStoAuditReport(state, {
+    reportDay: 10,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  assert.ok(report.includes('29,628') || report.includes('۲۹,۶۲۸') || report.includes('۹۲'));
+  assert.ok(report.includes('مسیر بحرانی'));
+  assert.ok(report.length > 250);
+});
+
+test('MSP Baseline fresh-start builder regenerates S-Curve, Data Sheet baselines, and clean Day 1 zero actuals', () => {
+  const base = createInitialProjectState();
+  const fresh = buildFreshProjectFromMspBaseline(base.tasks, base, {
+    projectName: 'اورهال بهار ۱۴۰۶ واحد PERED',
+    plantUnit: base.plantUnit,
+    overhaulCycle: 'دوره ۱۴ روزه بهار ۱۴۰۶',
+    startDateJalali: '1406/02/01',
+    totalDurationDays: 14,
+    currentReportDay: 1,
+    fileName: 'Spring_1406_Baseline.xlsx',
+    zeroOutActuals: true,
+    keepSupervisors: true,
+    keepContractors: true,
+  });
+
+  assert.equal(fresh.projectName, 'اورهال بهار ۱۴۰۶ واحد PERED');
+  assert.equal(fresh.totalDurationDays, 14);
+  assert.equal(fresh.currentReportDay, 1);
+  assert.equal(fresh.dailyProgress.length, 14);
+  assert.equal(fresh.dataSheetRows.length, 14);
+  assert.equal(fresh.dailyProgress[13].baselineCumPct, 100);
+  assert.equal(fresh.dailyProgress[0].actualCumPct, 0);
+  assert.equal(fresh.dailyProgress[1].actualCumPct, null);
+  assert.equal(fresh.dataSheetRows[13].overhaulPlanHrs, 29456);
+  assert.equal(fresh.tasks.every((t) => t.percentComplete === 0 && t.actualWork === 0), true);
+  assert.equal(fresh.supervisors.length, base.supervisors.length);
+  assert.equal(fresh.issues.length, 0);
+});
+
+

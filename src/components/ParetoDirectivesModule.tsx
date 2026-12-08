@@ -35,6 +35,7 @@ interface ParetoDirectivesModuleProps {
   executiveSummaryNote: string;
   currentReportDay: number;
   isDark: boolean;
+  chartAnimations?: boolean;
   onAddIssue: (issue: DelayIssueItem) => void;
   onDeleteIssue: (id: string) => void;
   onToggleIssueStatus: (id: string) => void;
@@ -51,6 +52,7 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
   executiveSummaryNote,
   currentReportDay,
   isDark,
+  chartAnimations = false,
   onAddIssue,
   onDeleteIssue,
   onToggleIssueStatus,
@@ -210,6 +212,7 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
                 fill="#2563EB"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={44}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="pct"
@@ -219,6 +222,7 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
                 stroke="#D97706"
                 strokeWidth={2.5}
                 dot={{ r: 4, fill: '#D97706' }}
+                isAnimationActive={chartAnimations}
               />
             </ComposedChart>
           </ResponsiveContainer>

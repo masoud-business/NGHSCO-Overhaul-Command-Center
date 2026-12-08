@@ -26,6 +26,7 @@ interface ManpowerModuleProps {
   filters: GlobalFilters;
   currentReportDay: number;
   isDark: boolean;
+  chartAnimations?: boolean;
   onUpdateAttendance: (
     day: number,
     contractorId: string,
@@ -52,6 +53,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
   filters,
   currentReportDay,
   isDark,
+  chartAnimations = false,
   onUpdateAttendance,
 }) => {
   const effectiveDay = Math.min(filters.reportDay, currentReportDay);
@@ -155,6 +157,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                   stackId="manpower"
                   fill={s.color}
                   maxBarSize={40}
+                  isAnimationActive={chartAnimations}
                 />
               ))}
             </ComposedChart>
@@ -219,6 +222,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                 fill="#3B82F6"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={30}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="ratio"
@@ -228,6 +232,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                 stroke="#DC2626"
                 strokeWidth={2.5}
                 dot={{ r: 3.5 }}
+                isAnimationActive={chartAnimations}
               />
             </ComposedChart>
           </ResponsiveContainer>

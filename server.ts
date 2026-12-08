@@ -1,0 +1,532 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Allowlisted Iranian OpenAI-compatible AI gateway hosts (SSRF protection)
+const ALLOWED_IRAN_HOSTS = new Set([
+  'api.avalai.ir',
+  'api.gapgpt.app',
+  'ai.liara.ir',
+  'api.metisai.ir',
+]);
+
+type ProviderId = 'gemini' | 'deepseek' | 'qwen' | 'iran_gateway' | 'local_ollama';
+
+const PROVIDER_MODELS: Record<ProviderId, string[]> = {
+  gemini: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  qwen: ['qwen-plus', 'qwen-max', 'qwen-turbo'],
+  iran_gateway: ['gpt-4o-mini', 'deepseek-chat', 'qwen-plus', 'gemini-2.5-flash'],
+  local_ollama: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.1:8b', 'mistral:7b'],
+};
+
+function validateIranGatewayUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    if (!ALLOWED_IRAN_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    const base = parsed.origin + parsed.pathname.replace(/\/+$/, '');
+    return `${base}/chat/completions`;
+  } catch {
+    return null;
+  }
+}
+
+function validateLocalLlmEnvUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const base = parsed.origin + parsed.pathname.replace(/\/+$/, '');
+    return base.endsWith('/chat/completions') ? base : `${base}/v1/chat/completions`;
+  } catch {
+    return null;
+  }
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key || key === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey: key,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+async function callOpenAiCompatible(
+  endpoint: string,
+  apiKey: string | undefined,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 35000);
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(`خطای سرویس هوش مصنوعی (کد ${resp.status}): ${bodyText.slice(0, 220)}`);
+    }
+    const json = JSON.parse(bodyText) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = json.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      throw new Error('پاسخ معتبری از مدل انتخاب‌شده دریافت نشد.');
+    }
+    return content;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function createServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  // Health & Provider status endpoint (never leaks secrets)
+  app.get('/api/ai/providers', (_req, res) => {
+    const geminiReady = Boolean(
+      process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+    );
+    const deepseekReady = Boolean(process.env.DEEPSEEK_API_KEY?.trim());
+    const qwenReady = Boolean(process.env.QWEN_API_KEY?.trim());
+    const iranReady = Boolean(
+      process.env.IRAN_AI_API_KEY?.trim() && validateIranGatewayUrl(process.env.IRAN_AI_BASE_URL)
+    );
+    const localReady = Boolean(validateLocalLlmEnvUrl(process.env.LOCAL_LLM_BASE_URL));
+
+    res.json({
+      providers: [
+        {
+          id: 'gemini',
+          name: 'Gemini AI (پیش‌فرض سرور)',
+          region: 'بین‌المللی (مدیریت‌شده در سرور)',
+          configured: geminiReady,
+          models: PROVIDER_MODELS.gemini,
+          envHint: 'GEMINI_API_KEY',
+          offlineResilient: false,
+        },
+        {
+          id: 'deepseek',
+          name: 'DeepSeek API (چینی)',
+          region: 'چین — DeepSeek Official',
+          configured: deepseekReady,
+          models: PROVIDER_MODELS.deepseek,
+          envHint: 'DEEPSEEK_API_KEY',
+          offlineResilient: false,
+        },
+        {
+          id: 'qwen',
+          name: 'Qwen / Alibaba DashScope (چینی)',
+          region: 'چین — Alibaba Cloud',
+          configured: qwenReady,
+          models: PROVIDER_MODELS.qwen,
+          envHint: 'QWEN_API_KEY',
+          offlineResilient: false,
+        },
+        {
+          id: 'iran_gateway',
+          name: 'درگاه هوش مصنوعی داخلی ایران (AvalAI / GapGPT / Liara)',
+          region: 'داخلی ایران — مقاوم در برابر محدودیت بین‌الملل',
+          configured: iranReady,
+          models: PROVIDER_MODELS.iran_gateway,
+          envHint: 'IRAN_AI_API_KEY + IRAN_AI_BASE_URL',
+          offlineResilient: true,
+        },
+        {
+          id: 'local_ollama',
+          name: 'سرور محلی اینترانت کارخانه (Ollama / vLLM)',
+          region: 'شبکه داخلی NGHSCO — ۱۰۰٪ مقاوم در قطعی سراسری اینترنت',
+          configured: localReady,
+          models: PROVIDER_MODELS.local_ollama,
+          envHint: 'LOCAL_LLM_BASE_URL',
+          offlineResilient: true,
+        },
+      ],
+    });
+  });
+
+  // Real server-side connection test route (uses only server process.env; zero browser secrets)
+  app.post('/api/ai/test', async (req, res) => {
+    const started = Date.now();
+    try {
+      const { provider } = (req.body ?? {}) as { provider?: string };
+      const validProviders: ProviderId[] = [
+        'gemini',
+        'deepseek',
+        'qwen',
+        'iran_gateway',
+        'local_ollama',
+      ];
+      if (!provider || !validProviders.includes(provider as ProviderId)) {
+        res.status(400).json({ ok: false, message: 'سرویس‌دهنده انتخاب‌شده معتبر نیست.' });
+        return;
+      }
+      const typedProvider = provider as ProviderId;
+      const testModel = PROVIDER_MODELS[typedProvider][0];
+
+      if (typedProvider === 'gemini') {
+        const ai = getGeminiClient();
+        if (!ai) {
+          res.status(503).json({
+            ok: false,
+            message: 'متغیر GEMINI_API_KEY در تنظیمات Secrets سرور ثبت نشده است.',
+          });
+          return;
+        }
+        const ping = await ai.models.generateContent({
+          model: testModel,
+          contents: 'فقط عدد 1 را برگردان.',
+        });
+        res.json({
+          ok: Boolean(ping.text),
+          provider: typedProvider,
+          model: testModel,
+          latencyMs: Date.now() - started,
+          message: `اتصال به ${testModel} با موفقیت تایید شد.`,
+        });
+        return;
+      }
+
+      if (typedProvider === 'deepseek') {
+        const key = process.env.DEEPSEEK_API_KEY?.trim();
+        if (!key) {
+          res.status(503).json({
+            ok: false,
+            message: 'متغیر DEEPSEEK_API_KEY روی سرور تنظیم نشده است.',
+          });
+          return;
+        }
+        await callOpenAiCompatible(
+          'https://api.deepseek.com/v1/chat/completions',
+          key,
+          testModel,
+          'Return OK only.',
+          'Ping'
+        );
+        res.json({
+          ok: true,
+          provider: typedProvider,
+          model: testModel,
+          latencyMs: Date.now() - started,
+          message: `اتصال به DeepSeek (${testModel}) برقرار است.`,
+        });
+        return;
+      }
+
+      if (typedProvider === 'qwen') {
+        const key = process.env.QWEN_API_KEY?.trim();
+        if (!key) {
+          res.status(503).json({
+            ok: false,
+            message: 'متغیر QWEN_API_KEY روی سرور تنظیم نشده است.',
+          });
+          return;
+        }
+        await callOpenAiCompatible(
+          'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
+          key,
+          testModel,
+          'Return OK only.',
+          'Ping'
+        );
+        res.json({
+          ok: true,
+          provider: typedProvider,
+          model: testModel,
+          latencyMs: Date.now() - started,
+          message: `اتصال به Qwen (${testModel}) برقرار است.`,
+        });
+        return;
+      }
+
+      if (typedProvider === 'iran_gateway') {
+        const key = process.env.IRAN_AI_API_KEY?.trim();
+        const endpoint = validateIranGatewayUrl(process.env.IRAN_AI_BASE_URL);
+        if (!key || !endpoint) {
+          res.status(503).json({
+            ok: false,
+            message:
+              'متغیرهای IRAN_AI_API_KEY و IRAN_AI_BASE_URL مجاز (مانند https://api.avalai.ir/v1) روی سرور کامل نیستند.',
+          });
+          return;
+        }
+        await callOpenAiCompatible(endpoint, key, testModel, 'Return OK only.', 'Ping');
+        res.json({
+          ok: true,
+          provider: typedProvider,
+          model: testModel,
+          latencyMs: Date.now() - started,
+          message: `اتصال به درگاه داخلی ایران (${testModel}) تایید شد.`,
+        });
+        return;
+      }
+
+      const localEndpoint = validateLocalLlmEnvUrl(process.env.LOCAL_LLM_BASE_URL);
+      if (!localEndpoint) {
+        res.status(503).json({
+          ok: false,
+          message: 'متغیر LOCAL_LLM_BASE_URL روی سرور تنظیم نشده است.',
+        });
+        return;
+      }
+      const localModel = process.env.LOCAL_LLM_MODEL?.trim() || testModel;
+      await callOpenAiCompatible(localEndpoint, undefined, localModel, 'Return OK only.', 'Ping');
+      res.json({
+        ok: true,
+        provider: typedProvider,
+        model: localModel,
+        latencyMs: Date.now() - started,
+        message: `اتصال به سرور محلی (${localModel}) تایید شد.`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        latencyMs: Date.now() - started,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'خطا در برقراری ارتباط با سرویس‌دهنده هوش مصنوعی.',
+      });
+    }
+  });
+
+  // Multi-provider AI analysis route
+  app.post('/api/ai/analyze', async (req, res) => {
+    try {
+      const { provider, model, analysisType, contextSummary, customQuestion } = (req.body ?? {}) as {
+        provider?: string;
+        model?: string;
+        analysisType?: string;
+        contextSummary?: string;
+        customQuestion?: string;
+      };
+
+      const validProviders: ProviderId[] = [
+        'gemini',
+        'deepseek',
+        'qwen',
+        'iran_gateway',
+        'local_ollama',
+      ];
+      if (!provider || !validProviders.includes(provider as ProviderId)) {
+        res.status(400).json({ error: 'ارائه‌دهنده هوش مصنوعی انتخاب‌شده معتبر نیست.' });
+        return;
+      }
+
+      const typedProvider = provider as ProviderId;
+      const allowedModels = PROVIDER_MODELS[typedProvider];
+      const selectedModel =
+        model && allowedModels.includes(model) ? model : allowedModels[0];
+
+      const safeContext = String(contextSummary ?? '').slice(0, 14000);
+      const safeQuestion = String(customQuestion ?? '').slice(0, 1500);
+      const safeType = String(analysisType ?? 'executive_audit').slice(0, 80);
+
+      if (!safeContext.trim()) {
+        res.status(400).json({ error: 'داده‌های خلاصه اورهال برای تحلیل ارسال نشده است.' });
+        return;
+      }
+
+      const systemPrompt = [
+        'شما یک تیم تخصصی ارشد شامل معمار کنترل پروژه تعمیرات اساسی (STO/Turnaround)، متخصص واحد احیای مستقیم (تکنولوژی PERED)، آنالیزور ارشد هوش تجاری (BI) و معمار ارشد فرانت‌اند و UI/UX هستید.',
+        'تمام پاسخ‌ها را به زبان فارسی دقیق، ساختاریافته، اجرایی و مبتنی بر اعداد واقعی داده‌های ارسال‌شده ارائه دهید.',
+        'از کلی‌گویی پرهیز کرده و برای هر تحلیل، اعداد کلیدی، گلوگاه دقیق، ریسک زمانی و ۳ تا ۵ اقدام اصلاحی فوری با مسئول پیشنهادی ارائه کنید.',
+      ].join('\n');
+
+      const focusPromptMap: Record<string, string> = {
+        executive_audit:
+          'یک ممیزی جامع مدیریتی (Executive STO Audit) از وضعیت اورهال انجام دهید: ارزیابی SPI و انحراف، ریسک اتمام به موقع، مقایسه عملکرد ۴ گرایش و ۳ ناحیه، و ۳ تصمیم فوری برای مدیرعامل.',
+        bottleneck_recovery:
+          'تحلیل ریشه‌ای گلوگاه‌های فنی (وال‌اسکیل کوره، نسوزکاری، اسکرابرها و فعالیت‌های با بیشترین انحراف) و ارائه برنامه جبرانی فشرده ۴۸ ساعته (Crash Plan).',
+        manpower_productivity:
+          'تحلیل دقیق بهره‌وری نیروی انسانی و پیمانکاران (نسبت نفر-ساعت به نفر-روز)، شناسایی کمبود یا مازاد نیرو و راهکار افزایش بازده شیفت شب.',
+        uiux_bi_review:
+          'به عنوان متخصص BI و UI/UX، ساختار نمودارها، جریان هماهنگی اورهال و کیفیت گزارش‌دهی فعلی را نقد سختگیرانه کرده و ۵ پیشنهاد ملموس برای ارتقای تصمیم‌گیری مدیریتی ارائه دهید.',
+        custom: safeQuestion || 'تحلیل جامع وضعیت فعلی اورهال را ارائه دهید.',
+      };
+
+      const userPrompt = [
+        `حوزه تحلیل درخواستی: ${focusPromptMap[safeType] ?? focusPromptMap.executive_audit}`,
+        safeQuestion && safeType !== 'custom' ? `سوال تکمیلی کاربر: ${safeQuestion}` : '',
+        '--- داده‌های زنده اورهال NGHSCO (واحد احیای مستقیم PERED) ---',
+        safeContext,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      let outputText = '';
+
+      if (typedProvider === 'gemini') {
+        const ai = getGeminiClient();
+        if (!ai) {
+          res.status(503).json({
+            error:
+              'کلید GEMINI_API_KEY روی سرور تنظیم نشده است. لطفاً در بخش Settings > Secrets کلید را بررسی کنید یا از موتور تحلیل آفلاین استفاده نمایید.',
+          });
+          return;
+        }
+        const response = await ai.models.generateContent({
+          model: selectedModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction: systemPrompt,
+          },
+        });
+        outputText = response.text?.trim() ?? '';
+        if (!outputText) {
+          res.status(502).json({ error: 'پاسخ خالی از مدل Gemini دریافت شد.' });
+          return;
+        }
+      } else if (typedProvider === 'deepseek') {
+        const key = process.env.DEEPSEEK_API_KEY?.trim();
+        if (!key) {
+          res.status(503).json({
+            error:
+              'متغیر محیطی DEEPSEEK_API_KEY روی سرور تنظیم نشده است. پس از افزودن کلید DeepSeek در Secrets سرور، این ارائه‌دهنده فعال می‌شود.',
+          });
+          return;
+        }
+        outputText = await callOpenAiCompatible(
+          'https://api.deepseek.com/v1/chat/completions',
+          key,
+          selectedModel,
+          systemPrompt,
+          userPrompt
+        );
+      } else if (typedProvider === 'qwen') {
+        const key = process.env.QWEN_API_KEY?.trim();
+        if (!key) {
+          res.status(503).json({
+            error:
+              'متغیر محیطی QWEN_API_KEY روی سرور تنظیم نشده است. پس از افزودن کلید Alibaba DashScope (Qwen) در Secrets سرور فعال خواهد شد.',
+          });
+          return;
+        }
+        outputText = await callOpenAiCompatible(
+          'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
+          key,
+          selectedModel,
+          systemPrompt,
+          userPrompt
+        );
+      } else if (typedProvider === 'iran_gateway') {
+        const key = process.env.IRAN_AI_API_KEY?.trim();
+        const endpoint = validateIranGatewayUrl(process.env.IRAN_AI_BASE_URL);
+        if (!key || !endpoint) {
+          res.status(503).json({
+            error:
+              'تنظیمات درگاه داخلی ایران (IRAN_AI_API_KEY و IRAN_AI_BASE_URL مجاز مانند api.avalai.ir) روی سرور کامل نیست.',
+          });
+          return;
+        }
+        outputText = await callOpenAiCompatible(
+          endpoint,
+          key,
+          selectedModel,
+          systemPrompt,
+          userPrompt
+        );
+      } else if (typedProvider === 'local_ollama') {
+        const endpoint = validateLocalLlmEnvUrl(process.env.LOCAL_LLM_BASE_URL);
+        if (!endpoint) {
+          res.status(503).json({
+            error:
+              'آدرس سرور محلی اینترانت کارخانه (LOCAL_LLM_BASE_URL مانند سرور Ollama داخلی) روی سرور تنظیم نشده است. برای استفاده بدون اینترنت می‌توانید از دکمه «تحلیل مهندسی آفلاین» استفاده کنید.',
+          });
+          return;
+        }
+        const localModel = process.env.LOCAL_LLM_MODEL?.trim() || selectedModel;
+        outputText = await callOpenAiCompatible(
+          endpoint,
+          undefined,
+          localModel,
+          systemPrompt,
+          userPrompt
+        );
+      }
+
+      res.json({
+        provider: typedProvider,
+        model: selectedModel,
+        generatedAt: new Date().toISOString(),
+        analysis: outputText,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'خطای غیرمنتظره در برقراری ارتباط با مدل هوش مصنوعی.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+  const disableHmr = process.env.DISABLE_HMR === 'true';
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: !disableHmr,
+        ws: { server: httpServer },
+        watch: disableHmr ? null : undefined,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build not found');
+      }
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`NGHSCO Overhaul Command Center running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+createServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

@@ -3,16 +3,21 @@
 
 @layer base {
   :root {
-    font-family: 'Vazirmatn', 'Tahoma', system-ui, -apple-system, sans-serif;
+    --accent-primary: #1D4ED8;
+    --accent-hover: #1E40AF;
+    --accent-soft: rgba(29, 78, 216, 0.1);
+    --app-font-family: 'Vazirmatn', 'Tahoma', system-ui, -apple-system, sans-serif;
+    font-family: var(--app-font-family);
   }
 
   html {
     direction: rtl;
     scroll-behavior: smooth;
+    font-family: var(--app-font-family);
   }
 
   body {
-    font-family: 'Vazirmatn', 'Tahoma', system-ui, -apple-system, sans-serif;
+    font-family: var(--app-font-family);
     font-feature-settings: 'tnum' 1;
   }
 
@@ -23,6 +28,42 @@
   .font-mono-num {
     font-family: 'IBM Plex Mono', 'Vazirmatn', monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Accent-aware utility classes driven by User Settings */
+  .btn-accent {
+    background-color: var(--accent-primary);
+    color: #ffffff;
+  }
+  .btn-accent:hover {
+    background-color: var(--accent-hover);
+  }
+
+  .nav-accent-active {
+    background-color: var(--accent-soft);
+    color: var(--accent-primary);
+  }
+  .dark .nav-accent-active {
+    background-color: rgba(59, 130, 246, 0.16);
+    color: #93C5FD;
+  }
+
+  /* High-Contrast Industrial Accessibility Mode */
+  html.high-contrast body {
+    background-color: #FFFFFF;
+    color: #020617;
+  }
+  html.high-contrast section,
+  html.high-contrast aside,
+  html.high-contrast header {
+    border-color: #475569;
+  }
+
+  /* Compact density mode for dense engineering grids */
+  html[data-density="compact"] table td,
+  html[data-density="compact"] table th {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
   }
 }
 
@@ -45,11 +86,7 @@
 /* Print Studio A4 Landscape & Portrait strict styling */
 @media print {
   @page {
-    margin: 8mm;
-  }
-
-  body.print-landscape {
-    /* Modern browsers honor named pages or @page orientation */
+    margin: 7mm;
   }
 
   .no-print {
@@ -64,6 +101,7 @@
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    font-size: 13px !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

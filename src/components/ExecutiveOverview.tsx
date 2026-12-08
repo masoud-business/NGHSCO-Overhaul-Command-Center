@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bar,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -18,16 +21,24 @@ import {
   CalendarClock,
   CheckCircle2,
   CloudSun,
+  FileSpreadsheet,
+  GitBranch,
   ShieldCheck,
   Users,
 } from 'lucide-react';
 import type { GlobalFilters, OverhaulProjectState } from '../types/overhaul';
-import type { ExecutiveKpiSummary, SCurvePoint } from '../utils/analytics';
+import {
+  computeDataSheetSnapshot,
+  safeDivide,
+  type ExecutiveKpiSummary,
+  type SCurvePoint,
+} from '../utils/analytics';
 import {
   DISCIPLINE_LABELS,
   STATUS_LABELS,
   formatNumberFa,
   formatPercentFa,
+  formatSignedHours,
   formatSignedPercentFa,
   getSpiThreshold,
   getVarianceThreshold,
@@ -40,7 +51,10 @@ interface ExecutiveOverviewProps {
   kpis: ExecutiveKpiSummary;
   sCurve: SCurvePoint[];
   isDark: boolean;
+  chartAnimations?: boolean;
   onNavigateCritical: () => void;
+  onNavigateDataSheet?: () => void;
+  onNavigateCoordination?: () => void;
 }
 
 export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
@@ -49,9 +63,16 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   kpis,
   sCurve,
   isDark,
+  chartAnimations = false,
   onNavigateCritical,
+  onNavigateDataSheet,
+  onNavigateCoordination,
 }) => {
   const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
+  const dsSnap = useMemo(
+    () => computeDataSheetSnapshot(state.dataSheetRows),
+    [state.dataSheetRows]
+  );
 
   const spiState = getSpiThreshold(kpis.spi);
   const varState = getVarianceThreshold(kpis.variancePct);
@@ -261,6 +282,255 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
       </section>
 
+      {/* Live Excel Data Sheet Visuals: 4 Discipline Radial Donuts + Discipline & Area Man-Hours Pie Charts */}
+      <section aria-label="نمودارهای دونات و دایره‌ای شیت Data" className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              نمای یکپارچه پیشرفت گرایش‌ها و سهم نفر-ساعت (همگام با شیت Data — روز {formatNumberFa(dsSnap.activeDay)})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {toPersianDigits(dsSnap.activeDateJalali)} · کل واقعی {formatNumberFa(dsSnap.overhaulActualHrs)} نفر-ساعت ({formatPercentFa(dsSnap.overhaulActualPct, 0)}) در برابر برنامه {formatNumberFa(dsSnap.overhaulPlanHrs)} ({formatPercentFa(dsSnap.overhaulPlanPct, 0)}) · برنامه ۱۸ روزه: {formatNumberFa(dsSnap.totalBaselinePlanHrs)} ساعت
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start">
+            {onNavigateDataSheet && (
+              <button
+                type="button"
+                onClick={onNavigateDataSheet}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                ثبت و ویرایش شیت Data
+              </button>
+            )}
+            {onNavigateCoordination && (
+              <button
+                type="button"
+                onClick={onNavigateCoordination}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                فلوچارت هماهنگی اورهال
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 4 Radial Progress Donut Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {dsSnap.disciplineDonuts.map((disc) => {
+            const radius = 34;
+            const circumference = 2 * Math.PI * radius;
+            const dashOffset =
+              circumference * (1 - Math.max(0, Math.min(100, disc.actualPct)) / 100);
+            return (
+              <div
+                key={disc.key}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center gap-4"
+              >
+                <svg width="84" height="84" viewBox="0 0 84 84" className="shrink-0">
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={radius}
+                    fill="none"
+                    stroke="currentColor"
+                    className="text-slate-100 dark:text-slate-800"
+                    strokeWidth="7.5"
+                  />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r={radius}
+                    fill="none"
+                    stroke={disc.color}
+                    strokeWidth="7.5"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={dashOffset}
+                    strokeLinecap="round"
+                    transform="rotate(-90 42 42)"
+                  />
+                  <text
+                    x="42"
+                    y="46"
+                    textAnchor="middle"
+                    className="fill-slate-900 dark:fill-white text-sm font-extrabold tabular-nums"
+                  >
+                    {formatPercentFa(disc.actualPct, 0)}
+                  </text>
+                </svg>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    گرایش {disc.label}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                    واقعی: <strong className="text-slate-900 dark:text-white">{formatNumberFa(disc.actualHrs)}</strong>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    برنامه تا امروز: {formatNumberFa(disc.planHrs)} ساعت
+                  </div>
+                  <div
+                    className={`mt-1 text-[11px] font-bold tabular-nums ${
+                      disc.varianceHrs >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {formatSignedHours(disc.varianceHrs)} ساعت{' '}
+                    <span className="font-medium text-slate-500 dark:text-slate-400">
+                      (تحقق روز: {formatPercentFa(safeDivide(disc.actualHrs * 100, disc.planHrs, 100), 1)})
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 2 Interactive Man-Hours Distribution Donut / Pie Charts */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                سهم نفر-ساعت واقعی به تفکیک ۴ گرایش (Donut)
+              </h3>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                مجموع: {formatNumberFa(dsSnap.overhaulActualHrs)} ساعت
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
+              <div className="sm:col-span-6 h-[210px]" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={dsSnap.disciplinePie}
+                      dataKey="actualHrs"
+                      nameKey="label"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={52}
+                      outerRadius={82}
+                      paddingAngle={2}
+                      isAnimationActive={chartAnimations}
+                    >
+                      {dsSnap.disciplinePie.map((slice) => (
+                        <Cell key={slice.key} fill={slice.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: tooltipBg,
+                        borderColor: tooltipBorder,
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        direction: 'rtl',
+                        textAlign: 'right',
+                      }}
+                      formatter={(v: unknown, name?: string | number) => [
+                        `${formatNumberFa(Number(v))} نفر-ساعت`,
+                        String(name ?? ''),
+                      ]}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="sm:col-span-6 space-y-2.5 text-xs">
+                {dsSnap.disciplinePie.map((slice) => (
+                  <div key={slice.key} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: slice.color }}
+                      />
+                      {slice.label}
+                    </span>
+                    <span className="tabular-nums font-bold text-slate-900 dark:text-white">
+                      {formatPercentFa(slice.sharePct, 1)}
+                      <span className="mr-1.5 text-[11px] font-normal text-slate-500">
+                        ({formatNumberFa(slice.actualHrs)})
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                توزیع نفر-ساعت واقعی در ۳ ناحیه کارخانه (Pie)
+              </h3>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Core · MHU · Utility
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
+              <div className="sm:col-span-6 h-[210px]" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={dsSnap.areaPie}
+                      dataKey="actualHrs"
+                      nameKey="label"
+                      cx="50%"
+                      cy="50%"
+                      outerRadius={82}
+                      paddingAngle={1.5}
+                      isAnimationActive={chartAnimations}
+                    >
+                      {dsSnap.areaPie.map((slice) => (
+                        <Cell key={slice.key} fill={slice.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: tooltipBg,
+                        borderColor: tooltipBorder,
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        direction: 'rtl',
+                        textAlign: 'right',
+                      }}
+                      formatter={(v: unknown, name?: string | number) => [
+                        `${formatNumberFa(Number(v))} نفر-ساعت`,
+                        String(name ?? ''),
+                      ]}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="sm:col-span-6 space-y-3 text-xs">
+                {dsSnap.areaDonuts.map((area) => {
+                  const slice = dsSnap.areaPie.find((p) => p.key === area.key);
+                  return (
+                    <div key={area.key} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: area.color }}
+                          />
+                          {area.label}
+                        </span>
+                        <span className="tabular-nums font-bold text-slate-900 dark:text-white">
+                          {formatPercentFa(slice?.sharePct ?? 0, 1)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums pr-4">
+                        <span>{formatNumberFa(area.actualHrs)} نفر-ساعت</span>
+                        <span>پیشرفت ناحیه: {formatPercentFa(area.actualPct, 0)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* S-Curve & Daily Burn Rate Interactive Combo Chart */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
@@ -371,6 +641,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 fill={isDark ? '#1D4ED8' : '#93C5FD'}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={22}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="cum"
@@ -380,6 +651,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 stroke="#475569"
                 strokeWidth={2}
                 dot={false}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="cum"
@@ -390,6 +662,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 strokeWidth={2}
                 strokeDasharray="5 3"
                 dot={false}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="cum"
@@ -400,6 +673,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 strokeWidth={3}
                 dot={{ r: 3.5, fill: '#059669' }}
                 connectNulls={false}
+                isAnimationActive={chartAnimations}
               />
               <Line
                 yAxisId="cum"
@@ -411,6 +685,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 strokeDasharray="6 4"
                 dot={false}
                 connectNulls
+                isAnimationActive={chartAnimations}
               />
             </ComposedChart>
           </ResponsiveContainer>

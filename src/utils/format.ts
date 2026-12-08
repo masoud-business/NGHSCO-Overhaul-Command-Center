@@ -1,13 +1,25 @@
-import type { Discipline, PlantArea, TaskStatus } from '../types/overhaul';
+import type { Discipline, NumeralSystemSetting, PlantArea, TaskStatus } from '../types/overhaul';
 
 const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
 
+let activeNumeralSystem: NumeralSystemSetting = 'persian';
+
+export function setGlobalNumeralSystem(system: NumeralSystemSetting): void {
+  activeNumeralSystem = system;
+}
+
+export function getGlobalNumeralSystem(): NumeralSystemSetting {
+  return activeNumeralSystem;
+}
+
 export function toPersianDigits(input: string | number): string {
-  return String(input).replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
+  const s = String(input);
+  if (activeNumeralSystem === 'latin') return s;
+  return s.replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
 }
 
 export function formatNumberFa(value: number, decimals = 0): string {
-  if (!Number.isFinite(value)) return '۰';
+  if (!Number.isFinite(value)) return activeNumeralSystem === 'latin' ? '0' : '۰';
   const formatted = value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -16,15 +28,28 @@ export function formatNumberFa(value: number, decimals = 0): string {
 }
 
 export function formatPercentFa(value: number, decimals = 1): string {
-  if (!Number.isFinite(value)) return '۰٪';
-  return `${formatNumberFa(value, decimals)}٪`;
+  const suffix = activeNumeralSystem === 'latin' ? '%' : '٪';
+  if (!Number.isFinite(value)) return `${activeNumeralSystem === 'latin' ? '0' : '۰'}${suffix}`;
+  return `${formatNumberFa(value, decimals)}${suffix}`;
 }
 
 export function formatSignedPercentFa(value: number, decimals = 1): string {
-  if (!Number.isFinite(value)) return '۰٪';
+  const suffix = activeNumeralSystem === 'latin' ? '%' : '٪';
+  if (!Number.isFinite(value)) return `${activeNumeralSystem === 'latin' ? '0' : '۰'}${suffix}`;
   const sign = value > 0.05 ? '+' : value < -0.05 ? '−' : '';
-  return `\u2066${sign}${formatNumberFa(Math.abs(value), decimals)}٪\u2069`;
+  return `\u2066${sign}${formatNumberFa(Math.abs(value), decimals)}${suffix}\u2069`;
 }
+
+export function formatSignedHours(value: number): string {
+  if (!Number.isFinite(value)) return activeNumeralSystem === 'latin' ? '0' : '۰';
+  const rounded = Math.round(value);
+  const sign = rounded > 0 ? '+' : rounded < 0 ? '−' : '';
+  return `\u2066${sign}${formatNumberFa(Math.abs(rounded), 0)}\u2069`;
+}
+
+export const formatNum = formatNumberFa;
+export const formatPct = formatPercentFa;
+export const formatSignedPct = formatSignedPercentFa;
 
 export const DISCIPLINE_LABELS: Record<Discipline, string> = {
   Mechanical: 'مکانیک',
@@ -75,7 +100,7 @@ export function getVarianceThreshold(variancePct: number): {
   level: 'good' | 'warn' | 'critical';
   label: string;
 } {
-  if (variancePct >= -2.0) return { level: 'good', label: 'مطلوب' };
+  if (variancePct >= -2.5) return { level: 'good', label: 'مطلوب' };
   if (variancePct >= -6.0) return { level: 'warn', label: 'هشدار انحراف' };
   return { level: 'critical', label: 'انحراف بحرانی' };
 }

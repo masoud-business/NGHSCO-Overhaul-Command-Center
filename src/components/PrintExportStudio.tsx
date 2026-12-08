@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FileDown,
   FileJson,
   FileSpreadsheet,
   FolderTree,
+  Loader2,
   Printer,
   RotateCcw,
   Upload,
@@ -15,13 +17,14 @@ import type {
   PlantArea,
   PrintTemplateId,
 } from '../types/overhaul';
-import type {
-  DimensionMetric,
-  ExecutiveKpiSummary,
-  HeatmapCell,
-  ParetoItem,
-  ProductivityPoint,
-  SCurvePoint,
+import {
+  computeDataSheetSnapshot,
+  type DimensionMetric,
+  type ExecutiveKpiSummary,
+  type HeatmapCell,
+  type ParetoItem,
+  type ProductivityPoint,
+  type SCurvePoint,
 } from '../utils/analytics';
 import {
   AREA_LIST,
@@ -39,6 +42,8 @@ import {
   generateThreeLayerExcelDashboard,
 } from '../utils/excelExport';
 import { MSP_EXPORT_MAP_FIELDS } from '../utils/mspParser';
+import { exportElementToA4Pdf } from '../utils/pdfExport';
+import { downloadMasterRawInputTemplate } from '../utils/rawTemplateWorkbook';
 import { exportProjectBackupJson, parseProjectBackupJson } from '../utils/storage';
 
 interface PrintExportStudioProps {
@@ -104,13 +109,48 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 }) => {
   const [activeTemplate, setActiveTemplate] = useState<PrintTemplateId>('ceo_flash_a4_landscape');
   const [excelGenerating, setExcelGenerating] = useState(false);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
+  const [templateGenerating, setTemplateGenerating] = useState(false);
   const [backupError, setBackupError] = useState('');
   const jsonInputRef = useRef<HTMLInputElement>(null);
+  const printSheetRef = useRef<HTMLElement>(null);
+
+  const dsSnap = useMemo(
+    () => computeDataSheetSnapshot(state.dataSheetRows),
+    [state.dataSheetRows]
+  );
 
   const reportDayDate =
     state.dailyProgress.find((d) => d.day === filters.reportDay)?.dateJalali ?? '1405/10/10';
 
-  const handlePrint = () => {
+  const handleDownloadPdf = async () => {
+    const el = printSheetRef.current;
+    if (!el) {
+      onNotify('لطفاً یکی از قالب‌های گزارش (۱ تا ۳) را انتخاب کنید.');
+      return;
+    }
+    const tmpl = TEMPLATES.find((t) => t.id === activeTemplate);
+    const orientation = tmpl?.orientation ?? 'landscape';
+    setPdfGenerating(true);
+    try {
+      const fileName = await exportElementToA4Pdf(el, {
+        fileName: `NGHSCO_Overhaul_${activeTemplate}_Day${filters.reportDay}.pdf`,
+        orientation,
+        fitSinglePage: orientation === 'landscape',
+      });
+      onNotify(`فایل PDF باکیفیت (${fileName}) با موفقیت ساخته و دانلود شد.`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? `خطا در تولید فایل PDF: ${err.message}`
+          : 'خطا در تولید مستقیم PDF؛ می‌توانید از چاپ مرورگر استفاده کنید.'
+      );
+    } finally {
+      setPdfGenerating(false);
+    }
+  };
+
+  const handleBrowserPrint = () => {
     const tmpl = TEMPLATES.find((t) => t.id === activeTemplate);
     const styleId = 'dynamic-print-page-orientation';
     let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
@@ -121,6 +161,18 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
     }
     styleEl.textContent = `@page { size: A4 ${tmpl?.orientation ?? 'landscape'}; margin: 8mm; }`;
     window.print();
+  };
+
+  const handleDownloadRawTemplate = async () => {
+    setTemplateGenerating(true);
+    try {
+      const fn = await downloadMasterRawInputTemplate(state);
+      onNotify(`فایل خام استاندارد ورود متغیرهای پروژه (${fn}) دانلود شد.`);
+    } catch {
+      onNotify('خطا در ساخت فایل خام استاندارد.');
+    } finally {
+      setTemplateGenerating(false);
+    }
   };
 
   const handleDownload3LayerExcel = async () => {
@@ -299,14 +351,30 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               {excelGenerating ? 'در حال تولید اکسل ۳ لایه...' : 'دانلود فایل اکسل داشبورد ۳ لایه (.xlsx)'}
             </button>
             {activeTemplate !== 'clean_data_export' && (
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" aria-hidden="true" />
-                چاپ / خروجی PDF این قالب
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={pdfGenerating}
+                  onClick={handleDownloadPdf}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {pdfGenerating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileDown className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  {pdfGenerating ? 'در حال تولید فایل PDF...' : 'دانلود مستقیم فایل PDF این قالب'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBrowserPrint}
+                  title="ارسال مستقیم به پرینتر مرورگر"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  چاپ مرورگر
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -336,7 +404,10 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
       {/* TEMPLATE 1: 1-Page CEO Executive Flash Report (A4 Landscape) */}
       {activeTemplate === 'ceo_flash_a4_landscape' && (
-        <article className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[1120px] mx-auto space-y-4">
+        <article
+          ref={printSheetRef}
+          className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[1120px] mx-auto space-y-4"
+        >
           <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
             <div>
               <h1 className="text-lg font-extrabold text-slate-900">
@@ -394,12 +465,90 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
             </div>
           </div>
 
-          {/* Middle Row: SVG S-Curve + Discipline & Area Tables */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 print-break-avoid">
+          {/* Visual Row 1: 4 Discipline Donut Rings + Coordination Flowchart Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 print-break-avoid">
+            <div className="md:col-span-7 p-2.5 rounded-lg border border-slate-200">
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-800 mb-2">
+                <span>پیشرفت ۴ گرایش تخصصی — شیت Data (روز {toPersianDigits(dsSnap.activeDay)})</span>
+                <span className="font-normal text-slate-500 tabular-nums">
+                  کل واقعی: {formatNumberFa(dsSnap.overhaulActualHrs)} از {formatNumberFa(dsSnap.totalBaselinePlanHrs)} ساعت ({formatPercentFa(dsSnap.overhaulActualPct, 0)})
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                {dsSnap.disciplineDonuts.map((d) => {
+                  const r = 18;
+                  const c = 2 * Math.PI * r;
+                  const off = c * (1 - Math.max(0, Math.min(100, d.actualPct)) / 100);
+                  return (
+                    <div key={d.key} className="flex flex-col items-center p-1.5 rounded-md bg-slate-50 border border-slate-100">
+                      <svg width="46" height="46" viewBox="0 0 46 46">
+                        <circle cx="23" cy="23" r={r} fill="none" stroke="#E2E8F0" strokeWidth="4.5" />
+                        <circle
+                          cx="23"
+                          cy="23"
+                          r={r}
+                          fill="none"
+                          stroke={d.color}
+                          strokeWidth="4.5"
+                          strokeDasharray={c}
+                          strokeDashoffset={off}
+                          strokeLinecap="round"
+                          transform="rotate(-90 23 23)"
+                        />
+                        <text x="23" y="26" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#0F172A">
+                          {formatPercentFa(d.actualPct, 0)}
+                        </text>
+                      </svg>
+                      <div className="text-[10px] font-bold text-slate-800 mt-0.5">{d.label}</div>
+                      <div className="text-[9px] text-slate-500 tabular-nums">
+                        {formatNumberFa(d.actualHrs)} ساعت
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="md:col-span-5 p-2.5 rounded-lg border border-slate-200 flex flex-col justify-between">
+              <div className="text-[10.5px] font-bold text-slate-800 mb-1.5">
+                فلوچارت سامانه هماهنگی اورهال PERED (تحویل و PTW)
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-right">
+                {state.coordinationStages.slice(0, 6).map((st) => (
+                  <div key={st.id} className="p-1.5 rounded border border-slate-200 bg-slate-50">
+                    <div className="flex items-center justify-between text-[9px] font-bold text-slate-800">
+                      <span className="truncate">{toPersianDigits(st.order)}. {st.shortTitle}</span>
+                      <span className="tabular-nums text-blue-700">{formatPercentFa(st.progressPct, 0)}</span>
+                    </div>
+                    <div className="mt-1 h-1 w-full bg-slate-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.min(100, st.progressPct)}%`,
+                          backgroundColor:
+                            st.status === 'completed'
+                              ? '#059669'
+                              : st.status === 'at_risk'
+                              ? '#E11D48'
+                              : '#2563EB',
+                        }}
+                      />
+                    </div>
+                    <div className="mt-0.5 text-[8.5px] text-slate-500 tabular-nums">
+                      PTW: {formatNumberFa(st.activePermits)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Middle Row: SVG S-Curve + Area Pie & Discipline/Area Tables */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 print-break-avoid">
             <div className="md:col-span-6 p-3 rounded-lg border border-slate-200">
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-800 mb-1">
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-800 mb-1">
                 <span>منحنی S و پیش‌بینی اتمام (برنامه مبنا / واقعی / پیش‌بینی)</span>
-                <span className="text-[10px] font-normal text-slate-500">
+                <span className="text-[9.5px] font-normal text-slate-500">
                   سبز: واقعی · خاکستری: مبنا · قرمز: پیش‌بینی
                 </span>
               </div>
@@ -408,49 +557,80 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
             <div className="md:col-span-6 grid grid-cols-2 gap-3">
               <div className="p-3 rounded-lg border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-800 mb-2">عملکرد ۴ گرایش تخصصی</div>
-                <table className="w-full text-[10px] border-collapse tabular-nums">
+                <div className="text-[10.5px] font-bold text-slate-800 mb-2">سهم نواحی کارخانه (Pie — شیت Data)</div>
+                <div className="flex items-center gap-2.5">
+                  {(() => {
+                    const r = 24;
+                    const circ = 2 * Math.PI * r;
+                    let acc = 0;
+                    return (
+                      <svg width="64" height="64" viewBox="0 0 64 64" className="shrink-0">
+                        {dsSnap.areaPie.map((sl) => {
+                          const seg = (sl.sharePct / 100) * circ;
+                          const dashArray = `${seg} ${circ - seg}`;
+                          const offset = -acc;
+                          acc += seg;
+                          return (
+                            <circle
+                              key={sl.key}
+                              cx="32"
+                              cy="32"
+                              r={r}
+                              fill="none"
+                              stroke={sl.color}
+                              strokeWidth="12"
+                              strokeDasharray={dashArray}
+                              strokeDashoffset={offset}
+                              transform="rotate(-90 32 32)"
+                            />
+                          );
+                        })}
+                      </svg>
+                    );
+                  })()}
+                  <div className="flex-1 space-y-1.5 text-[9.5px] tabular-nums">
+                    {dsSnap.areaDonuts.map((a) => {
+                      const slice = dsSnap.areaPie.find((p) => p.key === a.key);
+                      return (
+                        <div key={a.key} className="flex items-center justify-between">
+                          <span className="flex items-center gap-1 font-semibold text-slate-800">
+                            <span
+                              className="w-2 h-2 rounded-full inline-block"
+                              style={{ backgroundColor: a.color }}
+                            />
+                            {a.key}
+                          </span>
+                          <span>
+                            <strong>{formatPercentFa(slice?.sharePct ?? 0, 0)}</strong> ({formatPercentFa(a.actualPct, 0)})
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="mt-2 pt-1.5 border-t border-slate-100 text-[9px] text-slate-500 tabular-nums">
+                  جوی روز {toPersianDigits(dsSnap.activeDay)}: {dsSnap.weather} ({dsSnap.minTemp ?? '—'}° / {dsSnap.maxTemp ?? '—'}°)
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg border border-slate-200">
+                <div className="text-[10.5px] font-bold text-slate-800 mb-2">جدول عملکرد WBS نواحی و گرایش</div>
+                <table className="w-full text-[9.5px] border-collapse tabular-nums">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-1 text-right">گرایش</th>
-                      <th className="py-1 text-center">برنامه</th>
-                      <th className="py-1 text-center">واقعی</th>
-                      <th className="py-1 text-center">انحراف</th>
+                      <th className="py-0.5 text-right">بخش</th>
+                      <th className="py-0.5 text-center">برنامه</th>
+                      <th className="py-0.5 text-center">واقعی</th>
+                      <th className="py-0.5 text-center">SPI</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {disciplines.map((d) => (
                       <tr key={d.key}>
-                        <td className="py-1.5 font-semibold">{DISCIPLINE_LABELS[d.key as Discipline]}</td>
-                        <td className="py-1.5 text-center">{formatPercentFa(d.plannedPct, 0)}</td>
-                        <td className="py-1.5 text-center font-bold">{formatPercentFa(d.actualPct, 0)}</td>
-                        <td className={`py-1.5 text-center font-bold ${d.variancePct < -4 ? 'text-rose-700' : 'text-slate-700'}`}>
-                          {formatSignedPercentFa(d.variancePct, 1)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="p-3 rounded-lg border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-800 mb-2">عملکرد ۳ ناحیه کارخانه</div>
-                <table className="w-full text-[10px] border-collapse tabular-nums">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-1 text-right">ناحیه</th>
-                      <th className="py-1 text-center">برنامه</th>
-                      <th className="py-1 text-center">واقعی</th>
-                      <th className="py-1 text-center">SPI</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {areas.map((a) => (
-                      <tr key={a.key}>
-                        <td className="py-1.5 font-semibold">{a.key}</td>
-                        <td className="py-1.5 text-center">{formatPercentFa(a.plannedPct, 0)}</td>
-                        <td className="py-1.5 text-center font-bold">{formatPercentFa(a.actualPct, 0)}</td>
-                        <td className="py-1.5 text-center font-bold">{formatNumberFa(a.spi, 2)}</td>
+                        <td className="py-1 font-semibold">{DISCIPLINE_LABELS[d.key as Discipline]}</td>
+                        <td className="py-1 text-center">{formatPercentFa(d.plannedPct, 0)}</td>
+                        <td className="py-1 text-center font-bold">{formatPercentFa(d.actualPct, 0)}</td>
+                        <td className="py-1 text-center font-bold">{formatNumberFa(d.spi, 2)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -502,7 +682,10 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
       {/* TEMPLATE 2: Full Technical Daily Report (A4 Portrait) */}
       {activeTemplate === 'full_technical_daily' && (
-        <article className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5">
+        <article
+          ref={printSheetRef}
+          className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5"
+        >
           <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
             <div>
               <h1 className="text-lg font-extrabold">
@@ -620,7 +803,10 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
       {/* TEMPLATE 3: Manpower & Contractor Report */}
       {activeTemplate === 'manpower_contractor' && (
-        <article className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5">
+        <article
+          ref={printSheetRef}
+          className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5"
+        >
           <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
             <div>
               <h1 className="text-lg font-extrabold">
@@ -754,6 +940,15 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   داده تمیز CSV (UTF-8)
+                </button>
+                <button
+                  type="button"
+                  disabled={templateGenerating}
+                  onClick={handleDownloadRawTemplate}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+                  {templateGenerating ? 'در حال ساخت قالب...' : 'دانلود فایل خام ورود متغیرها (.xlsx)'}
                 </button>
               </div>
             </section>

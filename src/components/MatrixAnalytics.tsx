@@ -1,16 +1,32 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Discipline, GlobalFilters, PlantArea } from '../types/overhaul';
-import type { DimensionMetric, HeatmapCell } from '../utils/analytics';
+import type {
+  DailyDataSheetRow,
+  Discipline,
+  GlobalFilters,
+  PlantArea,
+} from '../types/overhaul';
+import {
+  computeDataSheetSnapshot,
+  type DimensionMetric,
+  type HeatmapCell,
+} from '../utils/analytics';
 import {
   AREA_LABELS,
   AREA_LIST,
@@ -18,6 +34,7 @@ import {
   DISCIPLINE_LIST,
   formatNumberFa,
   formatPercentFa,
+  formatSignedHours,
   formatSignedPercentFa,
   getSpiThreshold,
   toPersianDigits,
@@ -27,8 +44,10 @@ interface MatrixAnalyticsProps {
   disciplines: DimensionMetric[];
   areas: DimensionMetric[];
   heatmap: HeatmapCell[];
+  dataSheetRows: DailyDataSheetRow[];
   filters: GlobalFilters;
   isDark: boolean;
+  chartAnimations?: boolean;
   onSelectCellFilter: (discipline: Discipline | 'ALL', area: PlantArea | 'ALL') => void;
 }
 
@@ -36,10 +55,13 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
   disciplines,
   areas,
   heatmap,
+  dataSheetRows,
   filters,
   isDark,
+  chartAnimations = false,
   onSelectCellFilter,
 }) => {
+  const dsSnap = useMemo(() => computeDataSheetSnapshot(dataSheetRows), [dataSheetRows]);
   const axisColor = isDark ? '#94A3B8' : '#64748B';
   const gridColor = isDark ? '#1E293B' : '#E2E8F0';
   const tooltipBg = isDark ? '#0F172A' : '#FFFFFF';
@@ -81,6 +103,126 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Advanced Comparative Analytics: 7-Axis Radar & Horizontal Diverging Man-Hours Variance */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
+          <div className="mb-3">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              نمودار رادار ۷ محوره — توازن پیشرفت واقعی در برابر برنامه
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              مقایسه هم‌زمان ۴ گرایش تخصصی و ۳ ناحیه کارخانه بر اساس شیت Data (روز {formatNumberFa(dsSnap.activeDay)})
+            </p>
+          </div>
+          <div className="h-[290px] w-full" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart cx="50%" cy="50%" outerRadius="72%" data={dsSnap.radarSeries}>
+                <PolarGrid stroke={gridColor} />
+                <PolarAngleAxis dataKey="subject" tick={{ fill: axisColor, fontSize: 11 }} />
+                <PolarRadiusAxis
+                  angle={30}
+                  domain={[0, 100]}
+                  tick={{ fill: axisColor, fontSize: 10 }}
+                  tickFormatter={(v) => `${toPersianDigits(v)}%`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: tooltipBg,
+                    borderColor: tooltipBorder,
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    direction: 'rtl',
+                    textAlign: 'right',
+                  }}
+                  formatter={(v: unknown, name?: string | number) => [
+                    formatPercentFa(Number(v), 1),
+                    String(name ?? ''),
+                  ]}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Radar
+                  name="برنامه (%)"
+                  dataKey="planPct"
+                  stroke="#64748B"
+                  fill="#94A3B8"
+                  fillOpacity={0.18}
+                  strokeWidth={2}
+                  isAnimationActive={chartAnimations}
+                />
+                <Radar
+                  name="واقعی (%)"
+                  dataKey="actualPct"
+                  stroke="#2563EB"
+                  fill="#2563EB"
+                  fillOpacity={0.32}
+                  strokeWidth={2.5}
+                  isAnimationActive={chartAnimations}
+                />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
+          <div className="mb-3">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              نمودار واگرای انحراف نفر-ساعت (واقعی منهای برنامه)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              مقادیر مثبت (سبز): مازاد عملکرد · مقادیر منفی (قرمز): کسری نفر-ساعت تا روز {formatNumberFa(dsSnap.activeDay)}
+            </p>
+          </div>
+          <div className="h-[290px] w-full" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={dsSnap.divergingVariance}
+                layout="vertical"
+                margin={{ top: 8, right: 24, left: 20, bottom: 8 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
+                <XAxis
+                  type="number"
+                  tick={{ fill: axisColor, fontSize: 11 }}
+                  tickFormatter={(v) => formatNumberFa(Number(v))}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="label"
+                  width={98}
+                  tick={{ fill: axisColor, fontSize: 11 }}
+                />
+                <ReferenceLine x={0} stroke={isDark ? '#CBD5E1' : '#334155'} strokeWidth={1.5} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: tooltipBg,
+                    borderColor: tooltipBorder,
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    direction: 'rtl',
+                    textAlign: 'right',
+                  }}
+                  formatter={(v: unknown) => {
+                    const num = Number(v);
+                    return [
+                      `${formatSignedHours(num)} نفر-ساعت`,
+                      'انحراف نفر-ساعت',
+                    ];
+                  }}
+                />
+                <Bar dataKey="varianceHrs" radius={[4, 4, 4, 4]} maxBarSize={20} isAnimationActive={chartAnimations}>
+                  {dsSnap.divergingVariance.map((entry) => (
+                    <Cell
+                      key={entry.key}
+                      fill={entry.varianceHrs >= 0 ? '#059669' : '#E11D48'}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      </div>
+
       {/* Cross-Sectional Deviation Heatmap (4 Disciplines x 3 Plant Areas) */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
@@ -212,8 +354,8 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                   ]}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={32} />
-                <Bar dataKey="واقعی" fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
+                <Bar dataKey="واقعی" fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -311,8 +453,8 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                   ]}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="واقعی" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
+                <Bar dataKey="واقعی" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
               </BarChart>
             </ResponsiveContainer>
           </div>

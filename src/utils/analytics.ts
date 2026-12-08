@@ -1,4 +1,5 @@
 import type {
+  DailyDataSheetRow,
   DailyManpowerLog,
   DailyProgressRecord,
   DelayIssueItem,
@@ -8,7 +9,7 @@ import type {
   OverhaulTask,
   PlantArea,
 } from '../types/overhaul';
-import { AREA_LIST, DISCIPLINE_LIST } from './format';
+import { AREA_LABELS, AREA_LIST, DISCIPLINE_LABELS, DISCIPLINE_LIST } from './format';
 
 export interface ExecutiveKpiSummary {
   totalBaselineHours: number;
@@ -722,3 +723,410 @@ function round1(n: number): number {
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
+
+export interface DataSheetDonutMetric {
+  key: string;
+  label: string;
+  color: string;
+  actualHrs: number;
+  planHrs: number;
+  baselineTotalHrs: number;
+  actualPct: number;
+  planPct: number;
+  variancePct: number;
+  varianceHrs: number;
+  spi: number;
+}
+
+export interface DataSheetPieSlice {
+  key: string;
+  label: string;
+  color: string;
+  actualHrs: number;
+  planHrs: number;
+  sharePct: number;
+}
+
+export interface DataSheetRadarPoint {
+  subject: string;
+  group: 'discipline' | 'area';
+  actualPct: number;
+  planPct: number;
+  variancePct: number;
+}
+
+export interface DataSheetDivergingPoint {
+  key: string;
+  label: string;
+  group: 'discipline' | 'area';
+  varianceHrs: number;
+  actualHrs: number;
+  planHrs: number;
+  actualPct: number;
+  planPct: number;
+}
+
+export interface DataSheetSCurvePoint {
+  day: number;
+  dateJalali: string;
+  planPct: number;
+  planFixPct: number;
+  actualPct: number | null;
+  planHrs: number;
+  actualHrs: number | null;
+  dailyActualHrs: number | null;
+  dailyPlanHrs: number;
+  weather: string;
+  minTemp: number | null;
+  maxTemp: number | null;
+}
+
+export interface DataSheetSnapshot {
+  activeDay: number;
+  activeDateJalali: string;
+  totalDays: number;
+  overhaulActualHrs: number;
+  overhaulPlanHrs: number;
+  totalBaselinePlanHrs: number;
+  remainingPlanHrs: number;
+  overhaulActualPct: number;
+  overhaulPlanPct: number;
+  overhaulPlanFixPct: number;
+  variancePct: number;
+  varianceHrs: number;
+  spi: number;
+  dailyGainHrs: number;
+  dailyGainPct: number;
+  weather: string;
+  minTemp: number | null;
+  maxTemp: number | null;
+  disciplineDonuts: DataSheetDonutMetric[];
+  areaDonuts: DataSheetDonutMetric[];
+  disciplinePie: DataSheetPieSlice[];
+  areaPie: DataSheetPieSlice[];
+  radarSeries: DataSheetRadarPoint[];
+  divergingVariance: DataSheetDivergingPoint[];
+  scurveSeries: DataSheetSCurvePoint[];
+}
+
+const DISC_COLORS: Record<Discipline, string> = {
+  Mechanical: '#2563eb',
+  Electrical: '#d97706',
+  Instrumentation: '#7c3aed',
+  Refractory: '#e11d48',
+};
+
+const AREA_COLORS: Record<PlantArea, string> = {
+  Core: '#1d4ed8',
+  MHU: '#0d9488',
+  Utility: '#64748b',
+};
+
+/**
+ * Compute full visual & analytical snapshot from the editable Excel `Data` sheet rows.
+ * If selectedDay is omitted, automatically picks the latest day that has recorded actuals.
+ */
+export function computeDataSheetSnapshot(
+  rows: DailyDataSheetRow[],
+  selectedDay?: number
+): DataSheetSnapshot {
+  const sorted = [...rows].sort((a, b) => a.day - b.day);
+  const lastRow = sorted[sorted.length - 1];
+  const rowsWithActuals = sorted.filter(
+    (r) => r.overhaulActualHrs !== null && r.overhaulActualPct !== null
+  );
+  const latestActualRow =
+    rowsWithActuals.length > 0 ? rowsWithActuals[rowsWithActuals.length - 1] : sorted[0];
+
+  const activeRow =
+    (selectedDay !== undefined
+      ? sorted.find((r) => r.day === selectedDay && r.overhaulActualHrs !== null)
+      : undefined) ?? latestActualRow;
+
+  const prevRow = sorted.find((r) => r.day === activeRow.day - 1);
+
+  const totalBaselinePlanHrs = lastRow?.overhaulPlanHrs ?? 31767;
+  const overhaulActualHrs = activeRow?.overhaulActualHrs ?? 0;
+  const overhaulPlanHrs = activeRow?.overhaulPlanHrs ?? 0;
+  const overhaulActualPct = activeRow?.overhaulActualPct ?? 0;
+  const overhaulPlanPct = activeRow?.overhaulPlanPct ?? 0;
+  const overhaulPlanFixPct = activeRow?.overhaulPlanFixPct ?? overhaulPlanPct;
+
+  const variancePct = round1(overhaulActualPct - overhaulPlanPct);
+  const varianceHrs = Math.round(overhaulActualHrs - overhaulPlanHrs);
+  const spi = round2(safeDivide(overhaulActualPct, overhaulPlanPct, 1));
+  const dailyGainHrs = prevRow?.overhaulActualHrs != null
+    ? Math.max(0, overhaulActualHrs - prevRow.overhaulActualHrs)
+    : overhaulActualHrs;
+  const dailyGainPct = prevRow?.overhaulActualPct != null
+    ? round1(Math.max(0, overhaulActualPct - prevRow.overhaulActualPct))
+    : overhaulActualPct;
+
+  const buildMetric = (
+    key: string,
+    label: string,
+    color: string,
+    actualHrs: number | null,
+    planHrs: number,
+    baselineTotalHrs: number,
+    actualPctVal: number | null
+  ): DataSheetDonutMetric => {
+    const actHrs = actualHrs ?? 0;
+    const planPct = round1(clamp(safeDivide(planHrs * 100, baselineTotalHrs, 0), 0, 100));
+    const actPct =
+      actualPctVal !== null
+        ? round1(actualPctVal)
+        : round1(clamp(safeDivide(actHrs * 100, baselineTotalHrs, 0), 0, 100));
+    return {
+      key,
+      label,
+      color,
+      actualHrs: actHrs,
+      planHrs,
+      baselineTotalHrs,
+      actualPct: actPct,
+      planPct,
+      variancePct: round1(actPct - planPct),
+      varianceHrs: Math.round(actHrs - planHrs),
+      spi: round2(safeDivide(actPct, planPct, 1)),
+    };
+  };
+
+  const disciplineDonuts: DataSheetDonutMetric[] = [
+    buildMetric(
+      'Mechanical',
+      DISCIPLINE_LABELS.Mechanical,
+      DISC_COLORS.Mechanical,
+      activeRow.mechanicalActualHrs,
+      activeRow.mechanicalPlanHrs,
+      lastRow.mechanicalPlanHrs,
+      activeRow.mechanicalActualPct
+    ),
+    buildMetric(
+      'Electrical',
+      DISCIPLINE_LABELS.Electrical,
+      DISC_COLORS.Electrical,
+      activeRow.electricalActualHrs,
+      activeRow.electricalPlanHrs,
+      lastRow.electricalPlanHrs,
+      activeRow.electricalActualPct
+    ),
+    buildMetric(
+      'Instrumentation',
+      DISCIPLINE_LABELS.Instrumentation,
+      DISC_COLORS.Instrumentation,
+      activeRow.instrumentationActualHrs,
+      activeRow.instrumentationPlanHrs,
+      lastRow.instrumentationPlanHrs,
+      activeRow.instrumentationActualPct
+    ),
+    buildMetric(
+      'Refractory',
+      DISCIPLINE_LABELS.Refractory,
+      DISC_COLORS.Refractory,
+      activeRow.refractoryActualHrs,
+      activeRow.refractoryPlanHrs,
+      lastRow.refractoryPlanHrs,
+      activeRow.refractoryActualPct
+    ),
+  ];
+
+  const areaDonuts: DataSheetDonutMetric[] = [
+    buildMetric(
+      'Core',
+      AREA_LABELS.Core,
+      AREA_COLORS.Core,
+      activeRow.coreActualHrs,
+      activeRow.corePlanHrs,
+      lastRow.corePlanHrs,
+      activeRow.coreActualPct
+    ),
+    buildMetric(
+      'MHU',
+      AREA_LABELS.MHU,
+      AREA_COLORS.MHU,
+      activeRow.mhuActualHrs,
+      activeRow.mhuPlanHrs,
+      lastRow.mhuPlanHrs,
+      activeRow.mhuActualPct
+    ),
+    buildMetric(
+      'Utility',
+      AREA_LABELS.Utility,
+      AREA_COLORS.Utility,
+      activeRow.utilityActualHrs,
+      activeRow.utilityPlanHrs,
+      lastRow.utilityPlanHrs,
+      activeRow.utilityActualPct
+    ),
+  ];
+
+  const totalDiscActualHrs = disciplineDonuts.reduce((s, d) => s + d.actualHrs, 0);
+  const disciplinePie: DataSheetPieSlice[] = disciplineDonuts.map((d) => ({
+    key: d.key,
+    label: d.label,
+    color: d.color,
+    actualHrs: d.actualHrs,
+    planHrs: d.planHrs,
+    sharePct: round1(safeDivide(d.actualHrs * 100, totalDiscActualHrs, 0)),
+  }));
+
+  const totalAreaActualHrs = areaDonuts.reduce((s, a) => s + a.actualHrs, 0);
+  const areaPie: DataSheetPieSlice[] = areaDonuts.map((a) => ({
+    key: a.key,
+    label: a.label,
+    color: a.color,
+    actualHrs: a.actualHrs,
+    planHrs: a.planHrs,
+    sharePct: round1(safeDivide(a.actualHrs * 100, totalAreaActualHrs, 0)),
+  }));
+
+  const conciseAreaLabel = (key: string): string => {
+    if (key === 'Core') return 'ناحیه Core';
+    if (key === 'MHU') return 'ناحیه MHU';
+    if (key === 'Utility') return 'ناحیه Utility';
+    return key;
+  };
+
+  const radarSeries: DataSheetRadarPoint[] = [
+    ...disciplineDonuts.map((d) => ({
+      subject: d.label,
+      group: 'discipline' as const,
+      actualPct: d.actualPct,
+      planPct: d.planPct,
+      variancePct: d.variancePct,
+    })),
+    ...areaDonuts.map((a) => ({
+      subject: conciseAreaLabel(a.key),
+      group: 'area' as const,
+      actualPct: a.actualPct,
+      planPct: a.planPct,
+      variancePct: a.variancePct,
+    })),
+  ];
+
+  const divergingVariance: DataSheetDivergingPoint[] = [
+    ...disciplineDonuts.map((d) => ({
+      key: d.key,
+      label: d.label,
+      group: 'discipline' as const,
+      varianceHrs: d.varianceHrs,
+      actualHrs: d.actualHrs,
+      planHrs: d.planHrs,
+      actualPct: d.actualPct,
+      planPct: d.planPct,
+    })),
+    ...areaDonuts.map((a) => ({
+      key: a.key,
+      label: conciseAreaLabel(a.key),
+      group: 'area' as const,
+      varianceHrs: a.varianceHrs,
+      actualHrs: a.actualHrs,
+      planHrs: a.planHrs,
+      actualPct: a.actualPct,
+      planPct: a.planPct,
+    })),
+  ];
+
+  let prevPlanHrs = 0;
+  let prevActHrs = 0;
+  const scurveSeries: DataSheetSCurvePoint[] = sorted.map((r) => {
+    const dailyPlanHrs = Math.max(0, r.overhaulPlanHrs - prevPlanHrs);
+    prevPlanHrs = r.overhaulPlanHrs;
+    let dailyActualHrs: number | null = null;
+    if (r.overhaulActualHrs !== null) {
+      dailyActualHrs = Math.max(0, r.overhaulActualHrs - prevActHrs);
+      prevActHrs = r.overhaulActualHrs;
+    }
+    return {
+      day: r.day,
+      dateJalali: r.dateJalali,
+      planPct: r.overhaulPlanPct,
+      planFixPct: r.overhaulPlanFixPct,
+      actualPct: r.overhaulActualPct,
+      planHrs: r.overhaulPlanHrs,
+      actualHrs: r.overhaulActualHrs,
+      dailyActualHrs,
+      dailyPlanHrs,
+      weather: r.weather,
+      minTemp: r.minTemp,
+      maxTemp: r.maxTemp,
+    };
+  });
+
+  return {
+    activeDay: activeRow.day,
+    activeDateJalali: activeRow.dateJalali,
+    totalDays: sorted.length,
+    overhaulActualHrs,
+    overhaulPlanHrs,
+    totalBaselinePlanHrs,
+    remainingPlanHrs: Math.max(0, totalBaselinePlanHrs - overhaulActualHrs),
+    overhaulActualPct,
+    overhaulPlanPct,
+    overhaulPlanFixPct,
+    variancePct,
+    varianceHrs,
+    spi,
+    dailyGainHrs,
+    dailyGainPct,
+    weather: activeRow.weather,
+    minTemp: activeRow.minTemp,
+    maxTemp: activeRow.maxTemp,
+    disciplineDonuts,
+    areaDonuts,
+    disciplinePie,
+    areaPie,
+    radarSeries,
+    divergingVariance,
+    scurveSeries,
+  };
+}
+
+/**
+ * Deterministic Offline STO Engineering Audit Engine (zero-internet fallback mode).
+ * Explicitly separate from LLM API calls — produces pure mathematical diagnostics from project state.
+ */
+export function buildOfflineStoAuditReport(
+  state: OverhaulProjectState,
+  filters: GlobalFilters
+): string {
+  const kpis = computeExecutiveKpis(state, filters);
+  const ds = computeDataSheetSnapshot(state.dataSheetRows);
+  const pareto = computeParetoAnalysis(state.issues, filters);
+  const delayedCritical = state.tasks
+    .filter((t) => t.critical && (t.status === 'delayed' || t.status === 'attention'))
+    .sort((a, b) => (a.percentComplete - a.plannedPercentAtDay10) - (b.percentComplete - b.plannedPercentAtDay10))
+    .slice(0, 3);
+  const laggingDisc = [...ds.disciplineDonuts].sort((a, b) => a.varianceHrs - b.varianceHrs)[0];
+  const leadingDisc = [...ds.disciplineDonuts].sort((a, b) => b.actualPct - a.actualPct)[0];
+  const activeStages = state.coordinationStages.filter((s) => s.status === 'at_risk' || s.status === 'active');
+  const totalPermits = state.coordinationStages.reduce((s, st) => s + st.activePermits, 0);
+
+  return [
+    `# گزارش تحلیل مهندسی آفلاین اورهال (${state.projectName})`,
+    '',
+    '## ۱. وضعیت کلان پیشرفت (منبع: شیت واقعی Data و WBS)',
+    `- **آخرین روز ثبت‌شده شیت Data (روز ${ds.activeDay} — ${ds.activeDateJalali}):** پیشرفت واقعی **${ds.overhaulActualPct}٪** (${ds.overhaulActualHrs.toLocaleString('en-US')} نفر-ساعت) در برابر برنامه مبنا **${ds.overhaulPlanPct}٪** (${ds.overhaulPlanHrs.toLocaleString('en-US')} نفر-ساعت) و برنامه اصلاحی **${ds.overhaulPlanFixPct}٪**.`,
+    `- **انحراف کل و شاخص زمانی:** انحراف تجمعی شیت Data برابر **${ds.variancePct}٪** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} نفر-ساعت) و شاخص **SPI = ${ds.spi}** است. حجم کل برنامه ۱۸ روزه: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** نفر-ساعت (باقی‌مانده: ${ds.remainingPlanHrs.toLocaleString('en-US')} نفر-ساعت).`,
+    `- **تحلیل WBS تفصیلی (MS Project — روز ${filters.reportDay}):** پیشرفت وزنی ${kpis.actualProgressPct}٪ در برابر ${kpis.plannedProgressPct}٪ (SPI = ${kpis.spi})، پیش‌بینی اتمام (EAC): روز **${kpis.forecastFinishDay}** (${kpis.forecastDelayDays > 0 ? `+${kpis.forecastDelayDays} روز تاخیر` : 'مطابق برنامه'}).`,
+    '',
+    '## ۲. ریشه‌یابی گلوگاه‌های گرایشی و نواحی',
+    `- **بیشترین عقب‌ماندگی نفر-ساعت (شیت Data):** گرایش **${laggingDisc.label}** با ${laggingDisc.actualHrs.toLocaleString('en-US')} نفر-ساعت واقعی در برابر ${laggingDisc.planHrs.toLocaleString('en-US')} برنامه‌ای (انحراف ${laggingDisc.varianceHrs.toLocaleString('en-US')} نفر-ساعت، پیشرفت ${laggingDisc.actualPct}٪).`,
+    `- **پیشتاز اجرا:** گرایش **${leadingDisc.label}** با پیشرفت **${leadingDisc.actualPct}٪** (${leadingDisc.actualHrs.toLocaleString('en-US')} نفر-ساعت).`,
+    `- **علت اول پارتو توقفات:** «${pareto[0]?.category ?? '—'}» با سهم **${pareto[0]?.sharePct ?? 0}٪** (${pareto[0]?.impactHours ?? 0} نفر-ساعت اثر تاخیر).`,
+    '',
+    '## ۳. ریسک‌های مسیر بحرانی (Critical Path) و سامانه هماهنگی',
+    ...delayedCritical.map(
+      (t, i) =>
+        `${i + 1}. **[${t.wbs}] ${t.taskName}** (${DISCIPLINE_LABELS[t.discipline]} / ${AREA_LABELS[t.area]}) — واقعی ${t.percentComplete}٪ در برابر برنامه ${t.plannedPercentAtDay10}٪ | اقدام جبرانی: ${t.correctiveAction}`
+    ),
+    `- **وضعیت سامانه هماهنگی و مجوزها (PTW):** مجموع **${totalPermits}** مجوز کار فعال در ${activeStages.length} گلوگاه اجرایی (${activeStages.map((s) => s.shortTitle).join('، ')}).`,
+    '',
+    '## ۴. توصیه‌های عملیاتی ۲۴ ساعت آینده (بدون نیاز به اینترنت)',
+    `1. **تمرکز منابع بر ${laggingDisc.label} و ناحیه Core:** جبران کسری ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} نفر-ساعتی از طریق همپوشانی شیفت شب و حذف تداخل داربست/نسوز.`,
+    `2. **تضمین ایمنی در شرایط جوی (${ds.weather}، دمای ${ds.minTemp ?? '—'} تا ${ds.maxTemp ?? '—'} درجه):** کنترل عملیات لیفتینگ و تست نشتی پیش از صدور گواهی MC.`,
+    `3. **تکمیل زنجیره MC به Cold Run:** آزادسازی فوری نواحی Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}٪) و MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}٪) جهت شروع پیش‌راه‌اندازی موازی.`,
+  ].join('\n');
+}
+

@@ -3,12 +3,15 @@ import * as XLSX from 'xlsx';
 import type { GlobalFilters, OverhaulProjectState } from '../types/overhaul';
 import {
   computeAreaBreakdown,
+  computeDataSheetSnapshot,
   computeDisciplineBreakdown,
   computeExecutiveKpis,
   computeHeatmapMatrix,
   computeManpowerProductivity,
   computeParetoAnalysis,
+  computeSCurveSeries,
 } from './analytics';
+import { renderExcelDashboardCharts } from './chartCanvasRenderer';
 import { AREA_LIST, DISCIPLINE_LABELS, DISCIPLINE_LIST, STATUS_LABELS } from './format';
 import { MSP_EXPORT_MAP_FIELDS } from './mspParser';
 
@@ -81,7 +84,7 @@ export async function generateThreeLayerExcelDashboard(
       orientation: 'landscape',
       fitToPage: true,
       fitToWidth: 1,
-      fitToHeight: 1,
+      fitToHeight: 2,
       margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.2, footer: 0.2 },
     },
   });
@@ -484,6 +487,62 @@ export async function generateThreeLayerExcelDashboard(
     { width: 20 },
     { width: 42 },
   ];
+
+  // --- Sheet: Data_Sheet_1405 (Live mirror of editable Excel `Data` sheet) ---
+  const wsDataSheet = workbook.addWorksheet('Data_Sheet_1405', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }],
+  });
+  wsDataSheet.mergeCells('A1:AE1');
+  wsDataSheet.getCell('A1').value =
+    'شیت کامل داده‌های روزانه اورهال ۱۴۰۵ (نفر-ساعت و درصد پیشرفت واقعی و برنامه‌ای — همگام با ویرایشگر Data Sheet وب‌اپ)';
+  wsDataSheet.getCell('A1').font = fontSub;
+  wsDataSheet.getCell('A1').fill = fillSoftGray;
+  wsDataSheet.getRow(1).height = 24;
+
+  const dsHeaders = [
+    'Day', 'Date',
+    'Overhaul Act', 'Mech Act', 'Elec Act', 'Inst Act', 'Refr Act', 'Core Act', 'MHU Act', 'Util Act',
+    'Overhaul %', 'Mech %', 'Elec %', 'Inst %', 'Refr %', 'Core %', 'MHU %', 'Util %',
+    'Overhaul Plan', 'Mech Plan', 'Elec Plan', 'Inst Plan', 'Refr Plan', 'Core Plan', 'MHU Plan', 'Util Plan',
+    'Plan %', 'Plan FIX %', 'Min C', 'Max C', 'Weather',
+  ];
+  const dsHRow = wsDataSheet.getRow(2);
+  dsHeaders.forEach((h, i) => (dsHRow.getCell(i + 1).value = h));
+  styleHeaderRow(dsHRow, dsHeaders.length);
+
+  state.dataSheetRows.forEach((dr, idx) => {
+    const r = 3 + idx;
+    const row = wsDataSheet.getRow(r);
+    const vals: Array<string | number | null> = [
+      dr.day, dr.dateJalali,
+      dr.overhaulActualHrs, dr.mechanicalActualHrs, dr.electricalActualHrs, dr.instrumentationActualHrs, dr.refractoryActualHrs,
+      dr.coreActualHrs, dr.mhuActualHrs, dr.utilityActualHrs,
+      dr.overhaulActualPct !== null ? dr.overhaulActualPct / 100 : null,
+      dr.mechanicalActualPct !== null ? dr.mechanicalActualPct / 100 : null,
+      dr.electricalActualPct !== null ? dr.electricalActualPct / 100 : null,
+      dr.instrumentationActualPct !== null ? dr.instrumentationActualPct / 100 : null,
+      dr.refractoryActualPct !== null ? dr.refractoryActualPct / 100 : null,
+      dr.coreActualPct !== null ? dr.coreActualPct / 100 : null,
+      dr.mhuActualPct !== null ? dr.mhuActualPct / 100 : null,
+      dr.utilityActualPct !== null ? dr.utilityActualPct / 100 : null,
+      dr.overhaulPlanHrs, dr.mechanicalPlanHrs, dr.electricalPlanHrs, dr.instrumentationPlanHrs, dr.refractoryPlanHrs,
+      dr.corePlanHrs, dr.mhuPlanHrs, dr.utilityPlanHrs,
+      dr.overhaulPlanPct / 100, dr.overhaulPlanFixPct / 100,
+      dr.minTemp, dr.maxTemp, dr.weather,
+    ];
+    vals.forEach((v, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = v;
+      cell.font = fontPrimary;
+      cell.border = thinBorder;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      if ((cIdx >= 2 && cIdx <= 9) || (cIdx >= 18 && cIdx <= 25)) cell.numFmt = '#,##0';
+      if ((cIdx >= 10 && cIdx <= 17) || cIdx === 26 || cIdx === 27) cell.numFmt = '0%';
+      if (cIdx >= 2 && cIdx <= 17) cell.fill = fillBlueInput;
+    });
+    row.height = 20;
+  });
+  wsDataSheet.columns = dsHeaders.map((_, idx) => ({ width: idx === 1 ? 13 : idx === 30 ? 14 : 11 }));
 
   // ============================================================================
   // LAYER 2 (CALCULATION ENGINE): موتور_محاسباتی (100% Live Excel Formulas with IFERROR)
@@ -901,12 +960,68 @@ export async function generateThreeLayerExcelDashboard(
 
   wsDash.mergeCells('A22:L23');
   const worstCell = [...heatmap].sort((a, b) => a.variancePct - b.variancePct)[0];
-  wsDash.getCell('A22').value = `${state.executiveSummaryNote} | گلوگاه اصلی ماتریس: ${DISCIPLINE_LABELS[worstCell.discipline]} در ناحیه ${worstCell.area} (انحراف ${worstCell.variancePct}%).`;
+  wsDash.getCell('A22').value = `${state.executiveSummaryNote}${
+    worstCell
+      ? ` | گلوگاه اصلی ماتریس: ${DISCIPLINE_LABELS[worstCell.discipline]} در ناحیه ${worstCell.area} (انحراف ${worstCell.variancePct}%).`
+      : ''
+  }`;
   wsDash.getCell('A22').font = fontPrimary;
   wsDash.getCell('A22').alignment = { horizontal: 'right', vertical: 'top', wrapText: true };
   wsDash.getCell('A22').border = thinBorder;
   wsDash.getRow(22).height = 26;
   wsDash.getRow(23).height = 26;
+
+  // Embedded Visual Executive Charts Gallery (Rows 25..55 inside داشبورد_مدیریتی)
+  const sCurveData = computeSCurveSeries(state, filters);
+  const dsSnap = computeDataSheetSnapshot(state.dataSheetRows);
+  const chartImages = renderExcelDashboardCharts(sCurveData, dsSnap, discMetrics, paretoData);
+  if (chartImages) {
+    wsDash.mergeCells('A25:L25');
+    wsDash.getCell('A25').value =
+      'بخش بصری داشبورد مدیریتی — ۴ نمودار کلیدی اورهال (منحنی S، دونات ۴ گرایش، پای‌چارت نواحی و پارتو تاخیرات)';
+    wsDash.getCell('A25').font = fontHeader;
+    wsDash.getCell('A25').fill = fillNavy;
+    wsDash.getCell('A25').alignment = { horizontal: 'center', vertical: 'middle' };
+    wsDash.getRow(25).height = 24;
+
+    for (let r = 26; r <= 56; r++) {
+      wsDash.getRow(r).height = 18;
+    }
+
+    const sCurveImgId = workbook.addImage({
+      base64: chartImages.sCurveBase64,
+      extension: 'png',
+    });
+    const donutsImgId = workbook.addImage({
+      base64: chartImages.disciplineDonutsBase64,
+      extension: 'png',
+    });
+    const pieImgId = workbook.addImage({
+      base64: chartImages.areaSharePieBase64,
+      extension: 'png',
+    });
+    const paretoImgId = workbook.addImage({
+      base64: chartImages.varianceParetoBase64,
+      extension: 'png',
+    });
+
+    wsDash.addImage(sCurveImgId, {
+      tl: { col: 0.1, row: 25.4 },
+      ext: { width: 545, height: 248 },
+    });
+    wsDash.addImage(donutsImgId, {
+      tl: { col: 6.1, row: 25.4 },
+      ext: { width: 545, height: 248 },
+    });
+    wsDash.addImage(pieImgId, {
+      tl: { col: 0.1, row: 40.2 },
+      ext: { width: 545, height: 248 },
+    });
+    wsDash.addImage(paretoImgId, {
+      tl: { col: 6.1, row: 40.2 },
+      ext: { width: 545, height: 248 },
+    });
+  }
 
   wsDash.columns = [
     { width: 12 },
@@ -921,6 +1036,53 @@ export async function generateThreeLayerExcelDashboard(
     { width: 11 },
     { width: 11 },
     { width: 16 },
+  ];
+
+  // ============================================================================
+  // SHEET: ناظران_و_تیم_اجرایی (Executive Supervisors & Field Inspectors Roster)
+  // ============================================================================
+  const wsSup = workbook.addWorksheet('ناظران_و_تیم_اجرایی', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }],
+  });
+  wsSup.mergeCells('A1:H1');
+  wsSup.getCell('A1').value =
+    `فهرست ناظران اجرایی، مسئولین گرایش‌ها و ستاد اورهال | مدیر اورهال: ${state.overhaulManager}`;
+  wsSup.getCell('A1').font = fontSub;
+  wsSup.getCell('A1').fill = fillSoftGray;
+  wsSup.getRow(1).height = 24;
+
+  const supH = wsSup.getRow(2);
+  ['کد', 'نام و نام خانوادگی', 'سمت / حوزه نظارت', 'گرایش', 'ناحیه', 'شیفت', 'تماس', 'توضیحات'].forEach(
+    (h, i) => (supH.getCell(i + 1).value = h)
+  );
+  styleHeaderRow(supH, 8);
+
+  (state.supervisors ?? []).forEach((sup, idx) => {
+    const r = 3 + idx;
+    const row = wsSup.getRow(r);
+    row.height = 21;
+    [sup.code, sup.fullName, sup.roleTitle, sup.discipline, sup.area, sup.shift, sup.phone, sup.notes].forEach(
+      (v, cIdx) => {
+        const cell = row.getCell(cIdx + 1);
+        cell.value = v;
+        cell.font = fontPrimary;
+        cell.border = thinBorder;
+        cell.alignment = {
+          horizontal: cIdx === 1 || cIdx === 2 || cIdx === 7 ? 'right' : 'center',
+          vertical: 'middle',
+        };
+      }
+    );
+  });
+  wsSup.columns = [
+    { width: 11 },
+    { width: 24 },
+    { width: 34 },
+    { width: 16 },
+    { width: 11 },
+    { width: 15 },
+    { width: 17 },
+    { width: 34 },
   ];
 
   // ============================================================================
