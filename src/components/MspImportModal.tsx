@@ -23,10 +23,15 @@ import {
   buildSampleMspCsvString,
   convertMappedRowsToTasks,
   parseCsvText,
+  parseMspXmlText,
   parsePercent,
   parseUploadedMspFile,
 } from '../utils/mspParser';
 import { formatNumberFa, formatPercentFa } from '../utils/format';
+
+const ATTACHED_BASELINE_XML_PATH =
+  '/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_aeeecbbb.xml';
+const ATTACHED_BASELINE_XML_NAME = 'Overhaul_1405_09_18.2BASELINE0.xml';
 
 export type MspWizardMode = 'daily_sync' | 'fresh_baseline';
 
@@ -64,6 +69,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
   const [zeroOutActuals, setZeroOutActuals] = useState(true);
   const [keepSupervisors, setKeepSupervisors] = useState(true);
   const [keepContractors, setKeepContractors] = useState(true);
+  const [useExtractedResources, setUseExtractedResources] = useState(true);
 
   useEffect(() => {
     if (isOpen) {
@@ -78,6 +84,17 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
 
   if (!isOpen) return null;
 
+  const applyPreviewAndMeta = (parsed: MspImportPreview) => {
+    setPreview(parsed);
+    setMapping(parsed.suggestedMapping);
+    if (parsed.projectMeta?.startDateJalali) {
+      setStartDateJalali(parsed.projectMeta.startDateJalali);
+    }
+    if (parsed.projectMeta?.totalDurationDays) {
+      setTotalDurationDays(parsed.projectMeta.totalDurationDays);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -85,13 +102,34 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
     setLoading(true);
     try {
       const parsed = await parseUploadedMspFile(file);
-      setPreview(parsed);
-      setMapping(parsed.suggestedMapping);
+      applyPreviewAndMeta(parsed);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'خطا در خواندن فایل ورودی MS Project.');
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleLoadAttachedBaselineXml = async () => {
+    setErrorMsg('');
+    setLoading(true);
+    setMode('fresh_baseline');
+    try {
+      const resp = await fetch(ATTACHED_BASELINE_XML_PATH);
+      if (!resp.ok) {
+        throw new Error('فایل Baseline پیوست در دسترس نیست؛ لطفاً فایل XML را مستقیماً انتخاب کنید.');
+      }
+      const xmlText = await resp.text();
+      const parsed = parseMspXmlText(xmlText, ATTACHED_BASELINE_XML_NAME);
+      if (parsed.rawRows.length === 0) {
+        throw new Error('هیچ فعالیتی در فایل XML یافت نشد.');
+      }
+      applyPreviewAndMeta(parsed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'خطا در خواندن فایل XML پیوست.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -103,8 +141,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
         ? 'Overhaul_Baseline_Clean_Start.csv'
         : 'Overhaul_1405_09_10_Evening_Sync.csv';
     const parsed = parseCsvText(csv, sampleName);
-    setPreview(parsed);
-    setMapping(parsed.suggestedMapping);
+    applyPreviewAndMeta(parsed);
   };
 
   const handleDownloadSampleTemplate = () => {
@@ -144,6 +181,9 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
         zeroOutActuals,
         keepSupervisors,
         keepContractors,
+        extractedResources: preview.projectMeta?.resourcesFound,
+        useExtractedResources:
+          useExtractedResources && Boolean(preview.projectMeta?.resourcesFound?.length),
       };
       const freshState = buildFreshProjectFromMspBaseline(converted, projectState, opts);
       onConfirmFreshBaseline(freshState);
@@ -368,11 +408,20 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={loading}
+                    onClick={() => void handleLoadAttachedBaselineXml()}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                  >
+                    <Rocket className="w-4 h-4" aria-hidden="true" />
+                    بارگذاری فوری فایل XML پیوست (۱,۵۵۳ فعالیت)
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleLoadSampleMsp}
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                    آزمایش فوری با فایل نمونه MSP
+                    آزمایش با نمونه CSV
                   </button>
                   <button
                     type="button"
@@ -430,6 +479,63 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                   انتخاب فایل دیگر
                 </button>
               </div>
+
+              {preview.projectMeta && (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/20 p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-blue-900 dark:text-blue-200">
+                      ممیزی فنی خودکار فایل MS Project XML
+                    </div>
+                    <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                      بازه: {preview.projectMeta.startDateJalali ?? '—'} تا{' '}
+                      {preview.projectMeta.finishDateJalali ?? '—'} (
+                      {formatNumberFa(preview.projectMeta.totalDurationDays ?? totalDurationDays)} روز)
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
+                      <div className="text-slate-500 dark:text-slate-400">کل نفر-ساعت Baseline</div>
+                      <div className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                        {formatNumberFa(preview.projectMeta.totalBaselineHours ?? 0)} ساعت
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
+                      <div className="text-slate-500 dark:text-slate-400">مسیر بحرانی / مایلستون</div>
+                      <div className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                        {formatNumberFa(preview.projectMeta.criticalCount ?? 0)} بحرانی ·{' '}
+                        {formatNumberFa(preview.projectMeta.milestoneCount ?? 0)} مایلستون
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
+                      <div className="text-slate-500 dark:text-slate-400">منابع / پیمانکاران XML</div>
+                      <div className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                        {formatNumberFa(preview.projectMeta.resourcesFound?.length ?? 0)} پیمانکار و واحد
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-amber-200 dark:border-amber-900/50 px-2.5 py-2">
+                      <div className="text-amber-700 dark:text-amber-300">نیازمند تکمیل از فایل خام</div>
+                      <div className="font-bold text-amber-800 dark:text-amber-200 tabular-nums mt-0.5">
+                        {formatNumberFa(preview.projectMeta.missingSupervisorsCount ?? 0)} ناظر / نفرات
+                      </div>
+                    </div>
+                  </div>
+                  {mode === 'fresh_baseline' &&
+                    Boolean(preview.projectMeta.resourcesFound?.length) && (
+                      <label className="inline-flex items-center gap-2 pt-1 cursor-pointer text-[11.5px]">
+                        <input
+                          type="checkbox"
+                          checked={useExtractedResources}
+                          onChange={(e) => setUseExtractedResources(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          جایگزینی خودکار لیست {formatNumberFa(preview.projectMeta.resourcesFound!.length)}{' '}
+                          پیمانکار و واحد استخراج‌شده از XML در بخش نیروی انسانی
+                        </span>
+                      </label>
+                    )}
+                </div>
+              )}
 
               {/* Column Mapping Dropdown Grid */}
               <div>

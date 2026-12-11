@@ -284,7 +284,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                   ۲. روند تجمعی نفر-ساعت شیت Data (واقعی در برابر برنامه کل)
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  پوشش کامل ۱۸ روزه حجم کار بر مبنای داده‌های ثبت‌شده شیت Data
+                  پوشش کامل {toPersianDigits(state.totalDurationDays)} روزه حجم کار بر مبنای داده‌های ثبت‌شده شیت Data
                 </p>
               </div>
               <div className="h-[270px] w-full" dir="ltr">
@@ -379,49 +379,56 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             </section>
 
             {/* Chart 4: Dual Pie Distribution (Plant Area & Discipline Share) */}
-            <section className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  ۴. سهم وزنی نواحی کارخانه (Pie Chart)
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  سهم حجم کار Core، MHU و Utility از کل نفر-ساعت اورهال
-                </p>
-              </div>
-              <div className="h-[220px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={dsSnap.areaPie}
-                      dataKey="actualHrs"
-                      nameKey="label"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={45}
-                      outerRadius={82}
-                      paddingAngle={2}
-                      isAnimationActive={chartAnimations}
-                    >
-                      {dsSnap.areaPie.map((entry) => (
-                        <Cell key={entry.key} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip contentStyle={tooltipStyle} />
-                    <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-center pt-2 border-t border-slate-200 dark:border-slate-800 tabular-nums">
-                {dsSnap.areaPie.map((s) => (
-                  <div key={s.key}>
-                    <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-                      {formatPercentFa(s.sharePct, 0)}
-                    </div>
-                    <div className="text-[10px] text-slate-500">{s.key}</div>
+            {(() => {
+              const hasAreaActuals = dsSnap.areaPie.some((s) => s.actualHrs > 0);
+              return (
+                <section className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      ۴. سهم وزنی نواحی کارخانه (Pie Chart)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {hasAreaActuals
+                        ? 'سهم حجم کار واقعی Core، MHU و Utility از کل نفر-ساعت اورهال'
+                        : 'نمایش سهم بر اساس وزن برنامه مبنا (تا ثبت کارکرد واقعی روز ۱)'}
+                    </p>
                   </div>
-                ))}
-              </div>
-            </section>
+                  <div className="h-[220px] w-full" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={dsSnap.areaPie}
+                          dataKey={hasAreaActuals ? 'actualHrs' : 'baselineTotalHrs'}
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={45}
+                          outerRadius={82}
+                          paddingAngle={2}
+                          isAnimationActive={chartAnimations}
+                        >
+                          {dsSnap.areaPie.map((entry) => (
+                            <Cell key={entry.key} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center pt-2 border-t border-slate-200 dark:border-slate-800 tabular-nums">
+                    {dsSnap.areaPie.map((s) => (
+                      <div key={s.key}>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                          {formatPercentFa(hasAreaActuals ? s.sharePct : s.baselineSharePct, 0)}
+                        </div>
+                        <div className="text-[10px] text-slate-500">{s.key}</div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* Chart 5: 7-Axis Radar Performance Comparison */}
             <section className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">

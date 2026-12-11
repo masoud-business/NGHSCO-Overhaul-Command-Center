@@ -251,9 +251,10 @@ export function computeExecutiveKpis(
     );
   }
 
+  const isPreStartDay1 = effectiveActualDay <= 1 && totalActualHours === 0 && actualProgressPct === 0;
   const remainingHours = Math.max(0, Math.round(totalBaselineHours - totalActualHours));
   const variancePct = round1(actualProgressPct - plannedProgressPct);
-  const spi = round2(safeDivide(actualProgressPct, plannedProgressPct, 1));
+  const spi = isPreStartDay1 ? 1 : round2(safeDivide(actualProgressPct, plannedProgressPct, 1));
 
   // Revised plan from dailyProgress offset
   const dayRec =
@@ -269,7 +270,9 @@ export function computeExecutiveKpis(
   // Earned Schedule / SPI-based Forecast Finish (EAC) accounting for S-Curve tail deceleration
   const remainingPct = Math.max(0, 100 - actualProgressPct);
   let forecastFinishDay = state.totalDurationDays;
-  if (remainingPct <= 0.1) {
+  if (isPreStartDay1) {
+    forecastFinishDay = state.totalDurationDays;
+  } else if (remainingPct <= 0.1) {
     forecastFinishDay = effectiveActualDay;
   } else {
     const remainingPlanDays = Math.max(0.5, state.totalDurationDays - effectiveActualDay);
@@ -744,7 +747,9 @@ export interface DataSheetPieSlice {
   color: string;
   actualHrs: number;
   planHrs: number;
+  baselineTotalHrs: number;
   sharePct: number;
+  baselineSharePct: number;
 }
 
 export interface DataSheetRadarPoint {
@@ -852,9 +857,11 @@ export function computeDataSheetSnapshot(
   const overhaulPlanPct = activeRow?.overhaulPlanPct ?? 0;
   const overhaulPlanFixPct = activeRow?.overhaulPlanFixPct ?? overhaulPlanPct;
 
+  const isSheetPreStartDay1 =
+    (activeRow?.day ?? 1) <= 1 && overhaulActualHrs === 0 && overhaulActualPct === 0;
   const variancePct = round1(overhaulActualPct - overhaulPlanPct);
   const varianceHrs = Math.round(overhaulActualHrs - overhaulPlanHrs);
-  const spi = round2(safeDivide(overhaulActualPct, overhaulPlanPct, 1));
+  const spi = isSheetPreStartDay1 ? 1 : round2(safeDivide(overhaulActualPct, overhaulPlanPct, 1));
   const dailyGainHrs = prevRow?.overhaulActualHrs != null
     ? Math.max(0, overhaulActualHrs - prevRow.overhaulActualHrs)
     : overhaulActualHrs;
@@ -962,23 +969,29 @@ export function computeDataSheetSnapshot(
   ];
 
   const totalDiscActualHrs = disciplineDonuts.reduce((s, d) => s + d.actualHrs, 0);
+  const totalDiscBaselineHrs = disciplineDonuts.reduce((s, d) => s + d.baselineTotalHrs, 0);
   const disciplinePie: DataSheetPieSlice[] = disciplineDonuts.map((d) => ({
     key: d.key,
     label: d.label,
     color: d.color,
     actualHrs: d.actualHrs,
     planHrs: d.planHrs,
+    baselineTotalHrs: d.baselineTotalHrs,
     sharePct: round1(safeDivide(d.actualHrs * 100, totalDiscActualHrs, 0)),
+    baselineSharePct: round1(safeDivide(d.baselineTotalHrs * 100, totalDiscBaselineHrs, 0)),
   }));
 
   const totalAreaActualHrs = areaDonuts.reduce((s, a) => s + a.actualHrs, 0);
+  const totalAreaBaselineHrs = areaDonuts.reduce((s, a) => s + a.baselineTotalHrs, 0);
   const areaPie: DataSheetPieSlice[] = areaDonuts.map((a) => ({
     key: a.key,
     label: a.label,
     color: a.color,
     actualHrs: a.actualHrs,
     planHrs: a.planHrs,
+    baselineTotalHrs: a.baselineTotalHrs,
     sharePct: round1(safeDivide(a.actualHrs * 100, totalAreaActualHrs, 0)),
+    baselineSharePct: round1(safeDivide(a.baselineTotalHrs * 100, totalAreaBaselineHrs, 0)),
   }));
 
   const conciseAreaLabel = (key: string): string => {
@@ -1108,7 +1121,7 @@ export function buildOfflineStoAuditReport(
     '',
     '## ۱. وضعیت کلان پیشرفت (منبع: شیت واقعی Data و WBS)',
     `- **آخرین روز ثبت‌شده شیت Data (روز ${ds.activeDay} — ${ds.activeDateJalali}):** پیشرفت واقعی **${ds.overhaulActualPct}٪** (${ds.overhaulActualHrs.toLocaleString('en-US')} نفر-ساعت) در برابر برنامه مبنا **${ds.overhaulPlanPct}٪** (${ds.overhaulPlanHrs.toLocaleString('en-US')} نفر-ساعت) و برنامه اصلاحی **${ds.overhaulPlanFixPct}٪**.`,
-    `- **انحراف کل و شاخص زمانی:** انحراف تجمعی شیت Data برابر **${ds.variancePct}٪** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} نفر-ساعت) و شاخص **SPI = ${ds.spi}** است. حجم کل برنامه ۱۸ روزه: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** نفر-ساعت (باقی‌مانده: ${ds.remainingPlanHrs.toLocaleString('en-US')} نفر-ساعت).`,
+    `- **انحراف کل و شاخص زمانی:** انحراف تجمعی شیت Data برابر **${ds.variancePct}٪** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} نفر-ساعت) و شاخص **SPI = ${ds.spi}** است. حجم کل برنامه ${ds.totalDays} روزه: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** نفر-ساعت (باقی‌مانده: ${ds.remainingPlanHrs.toLocaleString('en-US')} نفر-ساعت).`,
     `- **تحلیل WBS تفصیلی (MS Project — روز ${filters.reportDay}):** پیشرفت وزنی ${kpis.actualProgressPct}٪ در برابر ${kpis.plannedProgressPct}٪ (SPI = ${kpis.spi})، پیش‌بینی اتمام (EAC): روز **${kpis.forecastFinishDay}** (${kpis.forecastDelayDays > 0 ? `+${kpis.forecastDelayDays} روز تاخیر` : 'مطابق برنامه'}).`,
     '',
     '## ۲. ریشه‌یابی گلوگاه‌های گرایشی و نواحی',

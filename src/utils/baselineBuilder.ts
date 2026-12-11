@@ -4,6 +4,7 @@ import type {
   DailyManpowerLog,
   DailyProgressRecord,
   Discipline,
+  MspXmlResourceSummary,
   OverhaulProjectState,
   OverhaulTask,
   PlantArea,
@@ -21,6 +22,8 @@ export interface FreshBaselineOptions {
   zeroOutActuals: boolean;
   keepSupervisors: boolean;
   keepContractors: boolean;
+  extractedResources?: MspXmlResourceSummary[];
+  useExtractedResources?: boolean;
 }
 
 function advanceJalaliDate(startJalali: string, offsetDays: number): string {
@@ -55,6 +58,7 @@ export function buildFreshProjectFromMspBaseline(
   const duration = Math.max(1, Math.min(60, Math.round(options.totalDurationDays || 18)));
   const activeDay = Math.max(1, Math.min(duration, Math.round(options.currentReportDay || 1)));
 
+  const usedTaskIds = new Set<string>();
   const normalizedTasks: OverhaulTask[] = rawTasks.map((t, idx) => {
     const startDay = Math.max(1, Math.min(duration, Math.round(t.startDay || 1)));
     const finishDay = Math.max(
@@ -69,9 +73,19 @@ export function buildFreshProjectFromMspBaseline(
     const actualPct = options.zeroOutActuals ? 0 : Math.max(0, Math.min(100, t.percentComplete));
     const actualWork = options.zeroOutActuals ? 0 : Math.max(0, Math.round(t.actualWork));
 
+    let uniqueId = (t.id || `BL-${idx + 1}`).trim();
+    if (usedTaskIds.has(uniqueId)) {
+      let suffix = 2;
+      while (usedTaskIds.has(`${uniqueId}-${suffix}`)) {
+        suffix += 1;
+      }
+      uniqueId = `${uniqueId}-${suffix}`;
+    }
+    usedTaskIds.add(uniqueId);
+
     return {
       ...t,
-      id: t.id || `BL-${idx + 1}`,
+      id: uniqueId,
       startDay,
       finishDay,
       startDateStr: t.startDateStr || advanceJalaliDate(options.startDateJalali, startDay - 1),
@@ -293,8 +307,42 @@ export function buildFreshProjectFromMspBaseline(
   }
 
   // Build fresh manpower logs for days 1..activeDay
+  const inferResourceDiscipline = (name: string): Discipline | 'General' => {
+    if (/برق|سوئیچگیر|ترانس|رله|یو پی اس|ups/i.test(name)) return 'Electrical';
+    if (/ابزاردقیق|کوردینه/i.test(name)) return 'Instrumentation';
+    if (/نسوز/i.test(name)) return 'Refractory';
+    if (/مکانیک|فلزکار|ولو|داربست|اسپلایس|کمپرسور|کولینگ|تخلیه|سیالات مکانیک|فولاد/i.test(name))
+      return 'Mechanical';
+    return 'General';
+  };
+
+  const inferResourceType = (name: string): 'contractor' | 'internal' => {
+    if (/^پ\s|پیمانکار|فلزکار|داربست|ولو|فولاد تکنیک/i.test(name)) return 'contractor';
+    if (/فنی مهندسی|تولید|طرح و توسعه|برق منطقه/i.test(name)) return 'internal';
+    return 'contractor';
+  };
+
+  const xmlContractors =
+    options.useExtractedResources &&
+    options.extractedResources &&
+    options.extractedResources.length > 0
+      ? options.extractedResources.map((r, i) => ({
+          contractorId: `XML-R${i + 1}`,
+          name: r.name,
+          type: inferResourceType(r.name),
+          discipline: inferResourceDiscipline(r.name),
+          plannedHeadcount: Math.max(
+            Math.round(r.maxUnits) || 2,
+            Math.round(r.totalWorkHours / Math.max(1, duration * 8))
+          ),
+          actualHeadcount: 0,
+          loggedManHours: 0,
+        }))
+      : null;
+
   const templateContractors =
-    options.keepContractors && currentState.manpowerLogs[0]?.entries?.length
+    xmlContractors ??
+    (options.keepContractors && currentState.manpowerLogs[0]?.entries?.length
       ? currentState.manpowerLogs[0].entries
       : [
           {
@@ -333,7 +381,7 @@ export function buildFreshProjectFromMspBaseline(
             actualHeadcount: 0,
             loggedManHours: 0,
           },
-        ];
+        ]);
 
   const manpowerLogs: DailyManpowerLog[] = Array.from({ length: activeDay }, (_, i) => ({
     day: i + 1,

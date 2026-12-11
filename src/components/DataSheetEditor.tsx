@@ -397,7 +397,7 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             </span>
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            کل برنامه ۱۸ روزه: {formatNum(snapshot.totalBaselinePlanHrs)} نفر-ساعت
+            کل برنامه {formatNum(snapshot.totalDays)} روزه: {formatNum(snapshot.totalBaselinePlanHrs)} نفر-ساعت
           </p>
         </div>
 

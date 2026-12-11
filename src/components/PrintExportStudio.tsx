@@ -557,57 +557,64 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
             <div className="md:col-span-6 grid grid-cols-2 gap-3">
               <div className="p-3 rounded-lg border border-slate-200">
-                <div className="text-[10.5px] font-bold text-slate-800 mb-2">سهم نواحی کارخانه (Pie — شیت Data)</div>
-                <div className="flex items-center gap-2.5">
-                  {(() => {
-                    const r = 24;
-                    const circ = 2 * Math.PI * r;
-                    let acc = 0;
-                    return (
-                      <svg width="64" height="64" viewBox="0 0 64 64" className="shrink-0">
-                        {dsSnap.areaPie.map((sl) => {
-                          const seg = (sl.sharePct / 100) * circ;
-                          const dashArray = `${seg} ${circ - seg}`;
-                          const offset = -acc;
-                          acc += seg;
-                          return (
-                            <circle
-                              key={sl.key}
-                              cx="32"
-                              cy="32"
-                              r={r}
-                              fill="none"
-                              stroke={sl.color}
-                              strokeWidth="12"
-                              strokeDasharray={dashArray}
-                              strokeDashoffset={offset}
-                              transform="rotate(-90 32 32)"
-                            />
-                          );
-                        })}
-                      </svg>
-                    );
-                  })()}
-                  <div className="flex-1 space-y-1.5 text-[9.5px] tabular-nums">
-                    {dsSnap.areaDonuts.map((a) => {
-                      const slice = dsSnap.areaPie.find((p) => p.key === a.key);
-                      return (
-                        <div key={a.key} className="flex items-center justify-between">
-                          <span className="flex items-center gap-1 font-semibold text-slate-800">
-                            <span
-                              className="w-2 h-2 rounded-full inline-block"
-                              style={{ backgroundColor: a.color }}
-                            />
-                            {a.key}
-                          </span>
-                          <span>
-                            <strong>{formatPercentFa(slice?.sharePct ?? 0, 0)}</strong> ({formatPercentFa(a.actualPct, 0)})
-                          </span>
+                {(() => {
+                  const hasAreaActuals = dsSnap.areaPie.some((s) => s.actualHrs > 0);
+                  const r = 24;
+                  const circ = 2 * Math.PI * r;
+                  let acc = 0;
+                  return (
+                    <>
+                      <div className="text-[10.5px] font-bold text-slate-800 mb-2">
+                        سهم نواحی کارخانه ({hasAreaActuals ? 'واقعی' : 'وزن مبنا'} — شیت Data)
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <svg width="64" height="64" viewBox="0 0 64 64" className="shrink-0">
+                          {dsSnap.areaPie.map((sl) => {
+                            const pct = hasAreaActuals ? sl.sharePct : sl.baselineSharePct;
+                            const seg = (pct / 100) * circ;
+                            const dashArray = `${seg} ${circ - seg}`;
+                            const offset = -acc;
+                            acc += seg;
+                            return (
+                              <circle
+                                key={sl.key}
+                                cx="32"
+                                cy="32"
+                                r={r}
+                                fill="none"
+                                stroke={sl.color}
+                                strokeWidth="12"
+                                strokeDasharray={dashArray}
+                                strokeDashoffset={offset}
+                                transform="rotate(-90 32 32)"
+                              />
+                            );
+                          })}
+                        </svg>
+                        <div className="flex-1 space-y-1.5 text-[9.5px] tabular-nums">
+                          {dsSnap.areaDonuts.map((a) => {
+                            const slice = dsSnap.areaPie.find((p) => p.key === a.key);
+                            const pct = hasAreaActuals ? slice?.sharePct ?? 0 : slice?.baselineSharePct ?? 0;
+                            return (
+                              <div key={a.key} className="flex items-center justify-between">
+                                <span className="flex items-center gap-1 font-semibold text-slate-800">
+                                  <span
+                                    className="w-2 h-2 rounded-full inline-block"
+                                    style={{ backgroundColor: a.color }}
+                                  />
+                                  {a.key}
+                                </span>
+                                <span>
+                                  <strong>{formatPercentFa(pct, 0)}</strong> ({formatPercentFa(a.actualPct, 0)})
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                      </div>
+                    </>
+                  );
+                })()}
                 <div className="mt-2 pt-1.5 border-t border-slate-100 text-[9px] text-slate-500 tabular-nums">
                   جوی روز {toPersianDigits(dsSnap.activeDay)}: {dsSnap.weather} ({dsSnap.minTemp ?? '—'}° / {dsSnap.maxTemp ?? '—'}°)
                 </div>

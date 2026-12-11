@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createInitialProjectState } from '../data/seedData';
 import {
   buildOfflineStoAuditReport,
@@ -21,6 +23,7 @@ import {
   suggestColumnMapping,
 } from './mspParser';
 import { buildFreshProjectFromMspBaseline } from './baselineBuilder';
+import { deduplicateTasks } from './storage';
 
 test('seed dataset baseline man-hours strictly equals 29,456', () => {
   const state = createInitialProjectState();
@@ -252,5 +255,110 @@ test('MSP Baseline fresh-start builder regenerates S-Curve, Data Sheet baselines
   assert.equal(fresh.supervisors.length, base.supervisors.length);
   assert.equal(fresh.issues.length, 0);
 });
+
+test('MS Project XML parser handles real Overhaul_1405_09_18.2BASELINE0.xml accurately (30,021 hrs, 1,553 tasks, 20 days, 24 resources)', () => {
+  const xmlPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_aeeecbbb.xml'
+  );
+  assert.equal(fs.existsSync(xmlPath), true, 'Attached Baseline XML fixture must exist');
+
+  const xmlText = fs.readFileSync(xmlPath, 'utf8');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_18.2BASELINE0.xml');
+
+  assert.equal(preview.rawRows.length, 1553);
+  assert.equal(preview.projectMeta?.totalDurationDays, 20);
+  assert.equal(preview.projectMeta?.startDateJalali, '1405/09/20');
+  assert.equal(preview.projectMeta?.finishDateJalali, '1405/10/09');
+  assert.equal(preview.projectMeta?.totalBaselineHours, 30021);
+  assert.equal(preview.projectMeta?.milestoneCount, 21);
+  assert.equal(preview.projectMeta?.criticalCount, 34);
+  assert.equal(preview.projectMeta?.resourcesFound?.length, 24);
+
+  const tasks = convertMappedRowsToTasks(
+    preview.rawRows,
+    preview.suggestedMapping,
+    [],
+    false
+  );
+  assert.equal(tasks.length, 1553);
+  const sumBaseline = tasks.reduce((acc, t) => acc + t.baselineWork, 0);
+  assert.equal(sumBaseline, 30021);
+  assert.equal(tasks[0].startDay, 1);
+
+  const base = createInitialProjectState();
+  const fresh = buildFreshProjectFromMspBaseline(tasks, base, {
+    projectName: 'اورهال زمستان ۱۴۰۵ واحد احیای مستقیم (PERED)',
+    plantUnit: base.plantUnit,
+    overhaulCycle: 'دوره ۲۰ روزه از ۱۴۰۵/۰۹/۲۰',
+    startDateJalali: preview.projectMeta?.startDateJalali || '1405/09/20',
+    totalDurationDays: preview.projectMeta?.totalDurationDays || 20,
+    currentReportDay: 1,
+    fileName: preview.fileName,
+    zeroOutActuals: true,
+    keepSupervisors: true,
+    keepContractors: false,
+    extractedResources: preview.projectMeta?.resourcesFound,
+    useExtractedResources: true,
+  });
+
+  assert.equal(fresh.totalDurationDays, 20);
+  assert.equal(fresh.dailyProgress.length, 20);
+  assert.equal(fresh.dataSheetRows[19].overhaulPlanHrs, 30021);
+  assert.equal(fresh.manpowerLogs[0].entries.length, 24);
+
+  const day1Kpis = computeExecutiveKpis(fresh, {
+    reportDay: 1,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  assert.equal(day1Kpis.spi, 1);
+  assert.equal(day1Kpis.forecastFinishDay, 20);
+  assert.equal(day1Kpis.forecastDelayDays, 0);
+
+  const day1Snap = computeDataSheetSnapshot(fresh.dataSheetRows);
+  assert.equal(day1Snap.spi, 1);
+  assert.ok(day1Snap.disciplinePie[0].baselineSharePct > 70);
+});
+
+test('convertMappedRowsToTasks and deduplicateTasks guarantee unique IDs across duplicate WBS & reordered syncs', () => {
+  const initialCsv = [
+    'WBS,Task Name,Discipline,Area,Baseline Work,% Complete',
+    '1.1,Task A,Mechanical,Core,100,10',
+    '1.2,Task B,Electrical,MHU,100,20',
+    '1.3,Task C,Refractory,Core,100,30',
+  ].join('\n');
+  const parsed1 = parseCsvText(initialCsv, 'init.csv');
+  const initialTasks = convertMappedRowsToTasks(parsed1.rawRows, parsed1.suggestedMapping, [], false);
+  assert.deepEqual(initialTasks.map((t) => t.id), ['MSP-101', 'MSP-102', 'MSP-103']);
+
+  // Sync a reordered CSV containing a brand new row at index 0 + duplicate WBS '1.1' + '1.3'
+  const syncCsv = [
+    'WBS,Task Name,Discipline,Area,Baseline Work,% Complete',
+    '9.9,New Inserted Task,Utility,Utility,50,0',
+    '1.1,Task A,Mechanical,Core,100,40',
+    '1.1,Task A Duplicate WBS,Mechanical,Core,80,15',
+    '1.3,Task C,Refractory,Core,100,60',
+  ].join('\n');
+  const parsed2 = parseCsvText(syncCsv, 'sync.csv');
+  const syncedTasks = convertMappedRowsToTasks(parsed2.rawRows, parsed2.suggestedMapping, initialTasks, true);
+  assert.equal(syncedTasks.length, 4);
+  const idSet = new Set(syncedTasks.map((t) => t.id));
+  assert.equal(idSet.size, 4, 'All synced task IDs must be strictly unique');
+  assert.ok(syncedTasks.some((t) => t.id === 'MSP-101'));
+  assert.ok(syncedTasks.some((t) => t.id === 'MSP-103'));
+
+  // Storage healer repairs pre-existing duplicate IDs safely
+  const corrupted = [
+    { ...initialTasks[0], id: 'MSP-101' },
+    { ...initialTasks[1], id: 'MSP-101' },
+    { ...initialTasks[2], id: 'MSP-103' },
+    { ...initialTasks[2], id: 'MSP-103' },
+  ];
+  const healed = deduplicateTasks(corrupted);
+  assert.equal(new Set(healed.map((t) => t.id)).size, 4);
+});
+
+
 
 

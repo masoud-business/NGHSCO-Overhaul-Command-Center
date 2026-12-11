@@ -194,7 +194,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   ? `+${formatNumberFa(kpis.forecastDelayDays, 1)} روز تاخیر`
                   : kpis.forecastDelayDays < -0.05
                   ? `${formatNumberFa(Math.abs(kpis.forecastDelayDays), 1)} روز تعجیل`
-                  : 'مطابق برنامه ۱۸ روزه'}
+                  : `مطابق برنامه ${formatNumberFa(state.totalDurationDays)} روزه`}
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
@@ -290,7 +290,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               نمای یکپارچه پیشرفت گرایش‌ها و سهم نفر-ساعت (همگام با شیت Data — روز {formatNumberFa(dsSnap.activeDay)})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {toPersianDigits(dsSnap.activeDateJalali)} · کل واقعی {formatNumberFa(dsSnap.overhaulActualHrs)} نفر-ساعت ({formatPercentFa(dsSnap.overhaulActualPct, 0)}) در برابر برنامه {formatNumberFa(dsSnap.overhaulPlanHrs)} ({formatPercentFa(dsSnap.overhaulPlanPct, 0)}) · برنامه ۱۸ روزه: {formatNumberFa(dsSnap.totalBaselinePlanHrs)} ساعت
+              {toPersianDigits(dsSnap.activeDateJalali)} · کل واقعی {formatNumberFa(dsSnap.overhaulActualHrs)} نفر-ساعت ({formatPercentFa(dsSnap.overhaulActualPct, 0)}) در برابر برنامه {formatNumberFa(dsSnap.overhaulPlanHrs)} ({formatPercentFa(dsSnap.overhaulPlanPct, 0)}) · برنامه {formatNumberFa(state.totalDurationDays)} روزه: {formatNumberFa(dsSnap.totalBaselinePlanHrs)} ساعت
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
@@ -389,146 +389,172 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
 
         {/* 2 Interactive Man-Hours Distribution Donut / Pie Charts */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                سهم نفر-ساعت واقعی به تفکیک ۴ گرایش (Donut)
-              </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                مجموع: {formatNumberFa(dsSnap.overhaulActualHrs)} ساعت
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
-              <div className="sm:col-span-6 h-[210px]" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={dsSnap.disciplinePie}
-                      dataKey="actualHrs"
-                      nameKey="label"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={52}
-                      outerRadius={82}
-                      paddingAngle={2}
-                      isAnimationActive={chartAnimations}
-                    >
-                      {dsSnap.disciplinePie.map((slice) => (
-                        <Cell key={slice.key} fill={slice.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: tooltipBg,
-                        borderColor: tooltipBorder,
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        direction: 'rtl',
-                        textAlign: 'right',
-                      }}
-                      formatter={(v: unknown, name?: string | number) => [
-                        `${formatNumberFa(Number(v))} نفر-ساعت`,
-                        String(name ?? ''),
-                      ]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="sm:col-span-6 space-y-2.5 text-xs">
-                {dsSnap.disciplinePie.map((slice) => (
-                  <div key={slice.key} className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: slice.color }}
-                      />
-                      {slice.label}
-                    </span>
-                    <span className="tabular-nums font-bold text-slate-900 dark:text-white">
-                      {formatPercentFa(slice.sharePct, 1)}
-                      <span className="mr-1.5 text-[11px] font-normal text-slate-500">
-                        ({formatNumberFa(slice.actualHrs)})
-                      </span>
-                    </span>
+        {(() => {
+          const hasDiscActuals = dsSnap.disciplinePie.some((s) => s.actualHrs > 0);
+          const hasAreaActuals = dsSnap.areaPie.some((s) => s.actualHrs > 0);
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      سهم نفر-ساعت {hasDiscActuals ? 'واقعی' : 'برنامه مبنا'} به تفکیک ۴ گرایش (Donut)
+                    </h3>
+                    {!hasDiscActuals && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                        در انتظار ثبت کارکرد روز ۱ — نمایش سهم وزنی بر اساس برنامه مبنا
+                      </p>
+                    )}
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                توزیع نفر-ساعت واقعی در ۳ ناحیه کارخانه (Pie)
-              </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Core · MHU · Utility
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
-              <div className="sm:col-span-6 h-[210px]" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={dsSnap.areaPie}
-                      dataKey="actualHrs"
-                      nameKey="label"
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={82}
-                      paddingAngle={1.5}
-                      isAnimationActive={chartAnimations}
-                    >
-                      {dsSnap.areaPie.map((slice) => (
-                        <Cell key={slice.key} fill={slice.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: tooltipBg,
-                        borderColor: tooltipBorder,
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        direction: 'rtl',
-                        textAlign: 'right',
-                      }}
-                      formatter={(v: unknown, name?: string | number) => [
-                        `${formatNumberFa(Number(v))} نفر-ساعت`,
-                        String(name ?? ''),
-                      ]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="sm:col-span-6 space-y-3 text-xs">
-                {dsSnap.areaDonuts.map((area) => {
-                  const slice = dsSnap.areaPie.find((p) => p.key === area.key);
-                  return (
-                    <div key={area.key} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    مجموع: {formatNumberFa(hasDiscActuals ? dsSnap.overhaulActualHrs : dsSnap.totalBaselinePlanHrs)} ساعت
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
+                  <div className="sm:col-span-6 h-[210px]" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={dsSnap.disciplinePie}
+                          dataKey={hasDiscActuals ? 'actualHrs' : 'baselineTotalHrs'}
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={52}
+                          outerRadius={82}
+                          paddingAngle={2}
+                          isAnimationActive={chartAnimations}
+                        >
+                          {dsSnap.disciplinePie.map((slice) => (
+                            <Cell key={slice.key} fill={slice.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: tooltipBg,
+                            borderColor: tooltipBorder,
+                            borderRadius: '10px',
+                            fontSize: '12px',
+                            direction: 'rtl',
+                            textAlign: 'right',
+                          }}
+                          formatter={(v: unknown, name?: string | number) => [
+                            `${formatNumberFa(Number(v))} نفر-ساعت ${hasDiscActuals ? 'واقعی' : 'مبنا'}`,
+                            String(name ?? ''),
+                          ]}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="sm:col-span-6 space-y-2.5 text-xs">
+                    {dsSnap.disciplinePie.map((slice) => (
+                      <div key={slice.key} className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: area.color }}
+                            style={{ backgroundColor: slice.color }}
                           />
-                          {area.label}
+                          {slice.label}
                         </span>
                         <span className="tabular-nums font-bold text-slate-900 dark:text-white">
-                          {formatPercentFa(slice?.sharePct ?? 0, 1)}
+                          {formatPercentFa(hasDiscActuals ? slice.sharePct : slice.baselineSharePct, 1)}
+                          <span className="mr-1.5 text-[11px] font-normal text-slate-500">
+                            ({formatNumberFa(hasDiscActuals ? slice.actualHrs : slice.baselineTotalHrs)})
+                          </span>
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums pr-4">
-                        <span>{formatNumberFa(area.actualHrs)} نفر-ساعت</span>
-                        <span>پیشرفت ناحیه: {formatPercentFa(area.actualPct, 0)}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      توزیع نفر-ساعت {hasAreaActuals ? 'واقعی' : 'برنامه مبنا'} در ۳ ناحیه کارخانه (Pie)
+                    </h3>
+                    {!hasAreaActuals && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                        در انتظار ثبت کارکرد روز ۱ — نمایش توزیع بر اساس برنامه مبنا
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Core · MHU · Utility
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
+                  <div className="sm:col-span-6 h-[210px]" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={dsSnap.areaPie}
+                          dataKey={hasAreaActuals ? 'actualHrs' : 'baselineTotalHrs'}
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={82}
+                          paddingAngle={1.5}
+                          isAnimationActive={chartAnimations}
+                        >
+                          {dsSnap.areaPie.map((slice) => (
+                            <Cell key={slice.key} fill={slice.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: tooltipBg,
+                            borderColor: tooltipBorder,
+                            borderRadius: '10px',
+                            fontSize: '12px',
+                            direction: 'rtl',
+                            textAlign: 'right',
+                          }}
+                          formatter={(v: unknown, name?: string | number) => [
+                            `${formatNumberFa(Number(v))} نفر-ساعت ${hasAreaActuals ? 'واقعی' : 'مبنا'}`,
+                            String(name ?? ''),
+                          ]}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="sm:col-span-6 space-y-3 text-xs">
+                    {dsSnap.areaDonuts.map((area) => {
+                      const slice = dsSnap.areaPie.find((p) => p.key === area.key);
+                      return (
+                        <div key={area.key} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: area.color }}
+                              />
+                              {area.label}
+                            </span>
+                            <span className="tabular-nums font-bold text-slate-900 dark:text-white">
+                              {formatPercentFa(
+                                hasAreaActuals ? slice?.sharePct ?? 0 : slice?.baselineSharePct ?? 0,
+                                1
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums pr-4">
+                            <span>
+                              {formatNumberFa(hasAreaActuals ? area.actualHrs : area.baselineTotalHrs)}{' '}
+                              {hasAreaActuals ? 'نفر-ساعت واقعی' : 'نفر-ساعت مبنا'}
+                            </span>
+                            <span>پیشرفت ناحیه: {formatPercentFa(area.actualPct, 0)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
+          );
+        })()}
       </section>
 
       {/* S-Curve & Daily Burn Rate Interactive Combo Chart */}

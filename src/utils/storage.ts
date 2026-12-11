@@ -1,8 +1,25 @@
 import { createInitialProjectState } from '../data/seedData';
-import type { OverhaulProjectState } from '../types/overhaul';
+import type { OverhaulProjectState, OverhaulTask } from '../types/overhaul';
 
 export const STORAGE_KEY = 'nghsco_overhaul_command_center_v2';
 export const THEME_STORAGE_KEY = 'nghsco_overhaul_theme_v1';
+
+export function deduplicateTasks(tasks: OverhaulTask[]): OverhaulTask[] {
+  const seen = new Set<string>();
+  return tasks.map((task, idx) => {
+    const rawId = typeof task.id === 'string' ? task.id.trim() : '';
+    let id = rawId || `TASK-${idx + 1}`;
+    if (seen.has(id)) {
+      let suffix = 2;
+      while (seen.has(`${id}-${suffix}`)) {
+        suffix += 1;
+      }
+      id = `${id}-${suffix}`;
+    }
+    seen.add(id);
+    return id === task.id ? task : { ...task, id };
+  });
+}
 
 export function loadProjectState(): OverhaulProjectState {
   try {
@@ -16,7 +33,7 @@ export function loadProjectState(): OverhaulProjectState {
     return {
       ...base,
       ...parsed,
-      tasks: parsed.tasks,
+      tasks: deduplicateTasks(parsed.tasks),
       supervisors:
         Array.isArray(parsed.supervisors) && parsed.supervisors.length > 0
           ? parsed.supervisors
@@ -86,7 +103,7 @@ export function parseProjectBackupJson(jsonText: string): OverhaulProjectState {
   return {
     ...base,
     ...candidate,
-    tasks: candidate.tasks,
+    tasks: deduplicateTasks(candidate.tasks),
     supervisors:
       Array.isArray(candidate.supervisors) && candidate.supervisors.length > 0
         ? candidate.supervisors

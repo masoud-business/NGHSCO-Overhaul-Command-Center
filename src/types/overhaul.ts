@@ -262,10 +262,29 @@ export type MspCanonicalField =
 
 export type ColumnMapping = Record<MspCanonicalField, string>;
 
+export interface MspXmlResourceSummary {
+  name: string;
+  group: string;
+  maxUnits: number;
+  totalWorkHours: number;
+}
+
 export interface MspImportPreview {
   fileName: string;
   fileType: 'xlsx' | 'csv' | 'xml';
   headers: string[];
   rawRows: Record<string, unknown>[];
   suggestedMapping: ColumnMapping;
+  projectMeta?: {
+    projectName?: string;
+    startDateJalali?: string;
+    finishDateJalali?: string;
+    totalDurationDays?: number;
+    totalBaselineHours?: number;
+    milestoneCount?: number;
+    criticalCount?: number;
+    missingSupervisorsCount?: number;
+    missingHeadcountCount?: number;
+    resourcesFound?: MspXmlResourceSummary[];
+  };
 }

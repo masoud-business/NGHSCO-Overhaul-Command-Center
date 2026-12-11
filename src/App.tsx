@@ -60,7 +60,7 @@ import {
   loadUserPreferences,
   saveUserPreferences,
 } from './utils/preferences';
-import { loadProjectState, saveProjectState } from './utils/storage';
+import { deduplicateTasks, loadProjectState, saveProjectState } from './utils/storage';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { AnalyticsChartsGallery } from './components/AnalyticsChartsGallery';
 import { MatrixAnalytics } from './components/MatrixAnalytics';
@@ -267,7 +267,7 @@ export default function App() {
   const handleAddTask = (task: OverhaulTask) => {
     setProjectState((prev) => ({
       ...prev,
-      tasks: [task, ...prev.tasks],
+      tasks: deduplicateTasks([task, ...prev.tasks]),
     }));
     showNotice(`فعالیت جدید «${task.taskName}» به برنامه اضافه شد.`);
   };
@@ -281,14 +281,15 @@ export default function App() {
   };
 
   const handleConfirmMspImport = (importedTasks: OverhaulTask[], fileName: string) => {
+    const cleanTasks = deduplicateTasks(importedTasks);
     setProjectState((prev) => ({
       ...prev,
-      tasks: importedTasks,
+      tasks: cleanTasks,
       mspFileName: fileName,
       lastMspSyncAt: `${prev.dailyProgress.find((d) => d.day === prev.currentReportDay)?.dateJalali ?? prev.startDateJalali} — همگام‌سازی زنده`,
     }));
     showNotice(
-      `فایل «${fileName}» با ${formatNumberFa(importedTasks.length)} فعالیت با موفقیت وارد و همگام‌سازی شد.`
+      `فایل «${fileName}» با ${formatNumberFa(cleanTasks.length)} فعالیت با موفقیت وارد و همگام‌سازی شد.`
     );
   };
 
@@ -305,7 +306,7 @@ export default function App() {
   };
 
   const handleApplyImportedWorkbook = (nextState: OverhaulProjectState) => {
-    setProjectState(nextState);
+    setProjectState({ ...nextState, tasks: deduplicateTasks(nextState.tasks) });
     setFilters({
       reportDay: nextState.currentReportDay,
       discipline: 'ALL',

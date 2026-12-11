@@ -148,8 +148,28 @@ export function suggestColumnMapping(headers: string[]): ColumnMapping {
   return result;
 }
 
+function padJalaliDate(raw: string): string {
+  const clean = toLatinDigits(raw).trim();
+  const m = clean.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (!m) return clean;
+  return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
+}
+
+function getDirectTag(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  return match ? match[1].trim() : '';
+}
+
+function parseIsoDayMs(isoStr: string): number | null {
+  const datePart = isoStr.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null;
+  const ms = Date.parse(`${datePart}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
- * Parse MS Project XML string into raw row records.
+ * Parse MS Project XML string (including large 10+ MB MSP 2016/2021 exports)
+ * into raw row records plus project-level metadata, resources, and completeness audit.
  */
 export function parseMspXmlText(xmlText: string, fileName: string): MspImportPreview {
   const headers = [
@@ -166,53 +186,257 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     'Resource Names',
   ];
 
-  // Lightweight cross-environment XML task extraction (works in browser DOMParser & Node tests)
-  const taskBlocks = xmlText.match(/<Task\b[^>]*>[\s\S]*?<\/Task>/gi) ?? [];
-  const rawRows: Record<string, unknown>[] = [];
+  // 1. Project-level header metadata (before <Tasks>)
+  const tasksIdx = xmlText.search(/<Tasks>/i);
+  const projectHeader = tasksIdx > 0 ? xmlText.slice(0, tasksIdx) : xmlText.slice(0, 8000);
+  const projectTitle =
+    getDirectTag(projectHeader, 'Title') && getDirectTag(projectHeader, 'Title') !== 'msproj11'
+      ? getDirectTag(projectHeader, 'Title')
+      : getDirectTag(projectHeader, 'Name').replace(/\.xml$/i, '') || undefined;
 
-  const getTag = (block: string, tag: string): string => {
-    const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-    return match ? match[1].trim() : '';
-  };
+  const projectStartIso = getDirectTag(projectHeader, 'StartDate');
+  const projectFinishIso = getDirectTag(projectHeader, 'FinishDate');
+  const projectStartMs = parseIsoDayMs(projectStartIso);
+  const projectFinishMs = parseIsoDayMs(projectFinishIso);
+  const computedDurationDays =
+    projectStartMs !== null && projectFinishMs !== null && projectFinishMs >= projectStartMs
+      ? Math.max(1, Math.min(60, Math.round((projectFinishMs - projectStartMs) / 86400000) + 1))
+      : undefined;
+
+  // 2. Dynamic ExtendedAttribute definitions (FieldID -> FieldName & Alias)
+  const extDefSection =
+    projectHeader.match(/<ExtendedAttributes>[\s\S]*?<\/ExtendedAttributes>/i)?.[0] ?? '';
+  const fieldAliasMap = new Map<string, string>();
+  const fieldNameMap = new Map<string, string>();
+  for (const def of extDefSection.match(/<ExtendedAttribute>[\s\S]*?<\/ExtendedAttribute>/gi) ?? []) {
+    const id = getDirectTag(def, 'FieldID');
+    if (!id) continue;
+    fieldAliasMap.set(id, getDirectTag(def, 'Alias').toLowerCase());
+    fieldNameMap.set(id, getDirectTag(def, 'FieldName').toLowerCase());
+  }
+
+  // 3. Parse Resources (UID -> Name, Group, MaxUnits)
+  const resMatch = xmlText.match(/<Resources>[\s\S]*?<\/Resources>/i);
+  const resourceByUid = new Map<
+    string,
+    { name: string; group: string; maxUnits: number; totalWorkHours: number }
+  >();
+  if (resMatch) {
+    for (const rBlock of resMatch[0].match(/<Resource\b[^>]*>[\s\S]*?<\/Resource>/gi) ?? []) {
+      const uid = getDirectTag(rBlock, 'UID');
+      const name = getDirectTag(rBlock, 'Name').replace(/\u202B|\u202C|\u200F/g, '').trim();
+      if (!uid || uid === '0' || !name) continue;
+      const group = getDirectTag(rBlock, 'Group').trim() || name;
+      const maxUnits = parseFloat(getDirectTag(rBlock, 'MaxUnits')) || 1;
+      resourceByUid.set(uid, { name, group, maxUnits, totalWorkHours: 0 });
+    }
+  }
+
+  // 4. Parse Assignments (TaskUID -> Resource names)
+  const assignMatch = xmlText.match(/<Assignments>[\s\S]*?<\/Assignments>/i);
+  const taskResourcesMap = new Map<string, Set<string>>();
+  if (assignMatch) {
+    for (const aBlock of assignMatch[0].match(/<Assignment\b[^>]*>[\s\S]*?<\/Assignment>/gi) ?? []) {
+      const taskUid = getDirectTag(aBlock, 'TaskUID');
+      const resUid = getDirectTag(aBlock, 'ResourceUID');
+      if (!taskUid || !resUid || resUid === '-65535') continue;
+      const res = resourceByUid.get(resUid);
+      if (!res) continue;
+      const withoutTimephased = aBlock.replace(/<TimephasedData>[\s\S]*?<\/TimephasedData>/gi, '');
+      const assignHrs = parseWorkHours(getDirectTag(withoutTimephased, 'Work'));
+      res.totalWorkHours += assignHrs;
+      if (!taskResourcesMap.has(taskUid)) {
+        taskResourcesMap.set(taskUid, new Set());
+      }
+      taskResourcesMap.get(taskUid)!.add(res.name);
+    }
+  }
+
+  // 5. Parse Tasks section cleanly (avoiding nested <Baseline> collisions)
+  const tasksSectionMatch = xmlText.match(/<Tasks>[\s\S]*?<\/Tasks>/i);
+  const tasksScope = tasksSectionMatch ? tasksSectionMatch[0] : xmlText;
+  const taskBlocks = tasksScope.match(/<Task\b[^>]*>[\s\S]*?<\/Task>/gi) ?? [];
+
+  const rawRows: Record<string, unknown>[] = [];
+  let totalBaselineHours = 0;
+  let milestoneCount = 0;
+  let criticalCount = 0;
+  let missingSupervisorsCount = 0;
+  let missingHeadcountCount = 0;
+  let minJalaliStart = '';
+  let maxJalaliFinish = '';
+  let earliestStartMs = projectStartMs;
+  let latestFinishMs = projectFinishMs;
+
+  const tempTasks: Array<{
+    row: Record<string, unknown>;
+    startMs: number | null;
+    finishMs: number | null;
+    isMilestone: boolean;
+  }> = [];
 
   for (const block of taskBlocks) {
-    const summary = getTag(block, 'Summary');
-    const name = getTag(block, 'Name');
-    const uid = getTag(block, 'UID');
-    if (!name || uid === '0' || summary === '1') continue;
+    const uid = getDirectTag(block, 'UID');
+    if (uid === '0') continue;
 
-    const wbs = getTag(block, 'WBS') || getTag(block, 'OutlineNumber') || '';
-    const work = getTag(block, 'BaselineWork') || getTag(block, 'Work');
-    const actualWork = getTag(block, 'ActualWork');
-    const pct = getTag(block, 'PercentComplete') || getTag(block, 'PercentWorkComplete') || '0';
-    const start = getTag(block, 'Start').slice(0, 10);
-    const finish = getTag(block, 'Finish').slice(0, 10);
-    const critical = getTag(block, 'Critical') === '1' ? 'Yes' : 'No';
-    const notes = getTag(block, 'Notes');
+    // Extract nested <Baseline> block first so its <Work>/<Start>/<Finish> don't mask task tags
+    const baselineBlock = block.match(/<Baseline\b[^>]*>[\s\S]*?<\/Baseline>/i)?.[0] ?? '';
+    const cleanBlock = block
+      .replace(/<Baseline\b[^>]*>[\s\S]*?<\/Baseline>/gi, '')
+      .replace(/<TimephasedData\b[^>]*>[\s\S]*?<\/TimephasedData>/gi, '');
 
-    // Attempt to read Discipline/Area from ExtendedAttribute or infer from Name/Notes
-    const extValues = Array.from(block.matchAll(/<Value>([^<]+)<\/Value>/gi)).map((m) => m[1]);
-    const discipline =
-      extValues.find((v) => /mech|elec|inst|refr|مکانیک|برق|ابزار|نسوز/i.test(v)) ??
-      inferDisciplineFromText(`${name} ${notes}`);
-    const area =
-      extValues.find((v) => /core|mhu|util|کوره|انتقال|جانبی/i.test(v)) ??
-      inferAreaFromText(`${name} ${notes}`);
+    const summary = getDirectTag(cleanBlock, 'Summary');
+    const rawName = getDirectTag(cleanBlock, 'Name').replace(/\u202B|\u202C|\u200F/g, '').trim();
+    if (!rawName || summary === '1') continue;
 
-    rawRows.push({
-      WBS: wbs,
-      'Task Name': name,
-      Discipline: discipline,
-      Area: area,
-      'Baseline Work': parseWorkHours(work),
-      'Actual Work': parseWorkHours(actualWork),
-      '% Complete': parsePercent(pct),
-      Start: start,
-      Finish: finish,
-      Critical: critical,
-      'Resource Names': notes || 'واردشده از MSP XML',
+    const isMilestone = getDirectTag(cleanBlock, 'Milestone') === '1';
+    if (isMilestone) milestoneCount += 1;
+
+    const wbs = getDirectTag(cleanBlock, 'WBS') || getDirectTag(cleanBlock, 'OutlineNumber') || '';
+    const baselineWorkTag =
+      getDirectTag(baselineBlock, 'Work') ||
+      getDirectTag(cleanBlock, 'BaselineWork') ||
+      getDirectTag(cleanBlock, 'Work');
+    const baselineHrs = parseWorkHours(baselineWorkTag);
+    totalBaselineHours += baselineHrs;
+
+    const actualWorkTag = getDirectTag(cleanBlock, 'ActualWork');
+    const actualHrs = parseWorkHours(actualWorkTag);
+
+    const startIso = getDirectTag(cleanBlock, 'Start') || getDirectTag(baselineBlock, 'Start');
+    const finishIso = getDirectTag(cleanBlock, 'Finish') || getDirectTag(baselineBlock, 'Finish');
+    const startMs = parseIsoDayMs(startIso);
+    const finishMs = parseIsoDayMs(finishIso);
+    if (startMs !== null && (earliestStartMs === null || startMs < earliestStartMs)) {
+      earliestStartMs = startMs;
+    }
+    if (finishMs !== null && (latestFinishMs === null || finishMs > latestFinishMs)) {
+      latestFinishMs = finishMs;
+    }
+
+    const criticalFlag = getDirectTag(cleanBlock, 'Critical') === '1';
+    if (criticalFlag) criticalCount += 1;
+    const notes = getDirectTag(cleanBlock, 'Notes');
+
+    // Collect ExtendedAttributes by FieldID / Alias / FieldName
+    let jalaliStart = '';
+    let jalaliFinish = '';
+    let extArea = '';
+    let extDiscipline = '';
+    let extNotes = '';
+    let extSupervisor = '';
+    let extHeadcount = '';
+    let extEquipment = '';
+    let extPct = '';
+
+    for (const m of cleanBlock.matchAll(
+      /<ExtendedAttribute>[\s\S]*?<FieldID>(\d+)<\/FieldID>[\s\S]*?<Value>([\s\S]*?)<\/Value>[\s\S]*?<\/ExtendedAttribute>/gi
+    )) {
+      const fid = m[1];
+      const val = m[2].trim();
+      if (!val) continue;
+      const alias = fieldAliasMap.get(fid) ?? '';
+      const fname = fieldNameMap.get(fid) ?? '';
+
+      if (fid === '188743731' || alias === 'شروع' || fname === 'text1') jalaliStart = padJalaliDate(val);
+      else if (fid === '188743734' || alias === 'پایان' || fname === 'text2')
+        jalaliFinish = padJalaliDate(val);
+      else if (fid === '188743737' || alias === 'توضیحات' || fname === 'text3') extNotes = val;
+      else if (fid === '188743740' || alias === 'area' || fname === 'text4') extArea = val;
+      else if (fid === '188743746' || alias === 'category' || fname === 'text6') extDiscipline = val;
+      else if (fid === '188743750' || alias === 'درصد پیشرفت' || fname === 'text10') extPct = val;
+      else if (fid === '188743997' || alias === 'تعداد نفرات' || fname === 'text11') extHeadcount = val;
+      else if (fid === '188744000' || alias === 'ناظر اجرایی' || fname === 'text14') extSupervisor = val;
+      else if (fid === '188744001' || alias === 'مشخصات تجهیز' || fname === 'text15') extEquipment = val;
+    }
+
+    if (!extSupervisor) missingSupervisorsCount += 1;
+    if (!extHeadcount) missingHeadcountCount += 1;
+
+    if (jalaliStart && (!minJalaliStart || jalaliStart < minJalaliStart)) {
+      minJalaliStart = jalaliStart;
+    }
+    if (jalaliFinish && (!maxJalaliFinish || jalaliFinish > maxJalaliFinish)) {
+      maxJalaliFinish = jalaliFinish;
+    }
+
+    const pctRaw =
+      getDirectTag(cleanBlock, 'PercentComplete') ||
+      getDirectTag(cleanBlock, 'PercentWorkComplete') ||
+      extPct ||
+      '0';
+
+    const discipline = extDiscipline
+      ? normalizeDiscipline(extDiscipline)
+      : inferDisciplineFromText(`${rawName} ${notes}`);
+    const area = extArea ? normalizeArea(extArea) : inferAreaFromText(`${rawName} ${notes}`);
+
+    const assignedNames = Array.from(taskResourcesMap.get(uid) ?? []);
+    const combinedNotes = [extNotes, notes, extEquipment].filter(Boolean).join(' · ');
+    const resourceNames =
+      assignedNames.length > 0
+        ? assignedNames.join('، ')
+        : combinedNotes || 'تخصیص‌یافته در MSP';
+
+    tempTasks.push({
+      startMs,
+      finishMs,
+      isMilestone,
+      row: {
+        WBS: wbs,
+        'Task Name': rawName,
+        Discipline: discipline,
+        Area: area,
+        'Baseline Work': baselineHrs,
+        'Actual Work': actualHrs,
+        '% Complete': parsePercent(pctRaw),
+        Start: jalaliStart || startIso.slice(0, 10),
+        Finish: jalaliFinish || finishIso.slice(0, 10),
+        Critical: criticalFlag ? 'Yes' : 'No',
+        'Resource Names': resourceNames,
+        __responsible: extSupervisor || assignedNames[0] || '',
+        __notes: combinedNotes,
+        __isMilestone: isMilestone,
+      },
     });
   }
+
+  const originMs = projectStartMs ?? earliestStartMs;
+  const maxDuration =
+    computedDurationDays ??
+    (originMs !== null && latestFinishMs !== null && latestFinishMs >= originMs
+      ? Math.max(1, Math.min(60, Math.round((latestFinishMs - originMs) / 86400000) + 1))
+      : 20);
+
+  for (const item of tempTasks) {
+    let startDay = 1;
+    let finishDay = maxDuration;
+    if (originMs !== null && item.startMs !== null) {
+      startDay = Math.max(
+        1,
+        Math.min(maxDuration, Math.floor((item.startMs - originMs) / 86400000) + 1)
+      );
+    }
+    if (originMs !== null && item.finishMs !== null) {
+      finishDay = Math.max(
+        startDay,
+        Math.min(maxDuration, Math.floor((item.finishMs - originMs) / 86400000) + 1)
+      );
+    } else {
+      finishDay = startDay;
+    }
+
+    rawRows.push({
+      ...item.row,
+      __startDay: startDay,
+      __finishDay: finishDay,
+      __totalDurationDays: maxDuration,
+    });
+  }
+
+  const resourcesFound = Array.from(resourceByUid.values())
+    .filter((r) => r.name.length > 0)
+    .sort((a, b) => b.totalWorkHours - a.totalWorkHours);
 
   return {
     fileName,
@@ -220,6 +444,18 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     headers,
     rawRows,
     suggestedMapping: suggestColumnMapping(headers),
+    projectMeta: {
+      projectName: projectTitle,
+      startDateJalali: minJalaliStart || undefined,
+      finishDateJalali: maxJalaliFinish || undefined,
+      totalDurationDays: computedDurationDays ?? maxDuration,
+      totalBaselineHours,
+      milestoneCount,
+      criticalCount,
+      missingSupervisorsCount,
+      missingHeadcountCount,
+      resourcesFound,
+    },
   };
 }
 
@@ -300,23 +536,82 @@ export function convertMappedRowsToTasks(
   existingTasks: OverhaulTask[] = [],
   preserveManualOverrides = true
 ): OverhaulTask[] {
-  const existingByWbs = new Map(existingTasks.map((t) => [t.wbs.trim(), t]));
-  const tasks: OverhaulTask[] = [];
+  const existingByKey = new Map<string, OverhaulTask[]>();
+  const existingByWbs = new Map<string, OverhaulTask[]>();
+  for (const t of existingTasks) {
+    const wbsKey = t.wbs.trim();
+    const compositeKey = `${wbsKey}::${t.taskName.trim()}`;
+    const compList = existingByKey.get(compositeKey) ?? [];
+    compList.push(t);
+    existingByKey.set(compositeKey, compList);
+
+    const wbsList = existingByWbs.get(wbsKey) ?? [];
+    wbsList.push(t);
+    existingByWbs.set(wbsKey, wbsList);
+  }
+
+  const claimedExistingIds = new Set<string>();
+  const rowMatches: Array<{
+    row: Record<string, unknown>;
+    index: number;
+    taskName: string;
+    wbs: string;
+    existing?: OverhaulTask;
+  }> = [];
 
   rawRows.forEach((row, index) => {
     const taskName = String(mapping.taskName ? row[mapping.taskName] ?? '' : '').trim();
     if (!taskName) return;
-
     const wbs = String(mapping.wbs ? row[mapping.wbs] ?? '' : '').trim() || `1.${index + 1}`;
+    const compositeKey = `${wbs}::${taskName}`;
+
+    let existing = (existingByKey.get(compositeKey) ?? []).find(
+      (candidate) => !claimedExistingIds.has(candidate.id)
+    );
+    if (!existing) {
+      existing = (existingByWbs.get(wbs) ?? []).find(
+        (candidate) => !claimedExistingIds.has(candidate.id)
+      );
+    }
+    if (existing) {
+      claimedExistingIds.add(existing.id);
+    }
+    rowMatches.push({ row, index, taskName, wbs, existing });
+  });
+
+  // Pre-reserve matched existing IDs so newly generated MSP-xxx IDs never collide with them
+  const usedIds = new Set<string>(claimedExistingIds);
+  let nextAutoIdx = 101;
+  const allocateUniqueId = (preferred?: string): string => {
+    if (preferred) {
+      return preferred;
+    }
+    while (usedIds.has(`MSP-${nextAutoIdx}`)) {
+      nextAutoIdx += 1;
+    }
+    const freshId = `MSP-${nextAutoIdx}`;
+    usedIds.add(freshId);
+    nextAutoIdx += 1;
+    return freshId;
+  };
+
+  const tasks: OverhaulTask[] = [];
+
+  rowMatches.forEach(({ row, taskName, wbs, existing }) => {
     const rawDisc = mapping.discipline ? row[mapping.discipline] : '';
     const rawArea = mapping.area ? row[mapping.area] : '';
     const discipline = rawDisc ? normalizeDiscipline(rawDisc) : inferDisciplineFromText(taskName);
     const area = rawArea ? normalizeArea(rawArea) : inferAreaFromText(taskName);
 
-    const baselineWork = Math.max(
-      10,
-      parseWorkHours(mapping.baselineWork ? row[mapping.baselineWork] : 0) || 400
-    );
+    const hasBaselineCol = Boolean(mapping.baselineWork && row[mapping.baselineWork] !== undefined && row[mapping.baselineWork] !== '');
+    const parsedBaseline = parseWorkHours(mapping.baselineWork ? row[mapping.baselineWork] : 0);
+    const isMilestone = Boolean(row.__isMilestone) || (hasBaselineCol && parsedBaseline === 0);
+    const baselineWork = isMilestone
+      ? Math.max(0, parsedBaseline)
+      : hasBaselineCol
+      ? Math.max(0, parsedBaseline)
+      : 400;
+
     const percentComplete = parsePercent(
       mapping.percentComplete ? row[mapping.percentComplete] : 0
     );
@@ -330,9 +625,13 @@ export function convertMappedRowsToTasks(
     const resourceNames =
       String(mapping.resourceNames ? row[mapping.resourceNames] ?? '' : '').trim() || 'تخصیص‌یافته در MSP';
 
-    const existing = existingByWbs.get(wbs);
-    const startDay = existing?.startDay ?? extractDayFromJalali(startDateStr, 1);
-    const finishDay = existing?.finishDay ?? Math.max(startDay + 1, extractDayFromJalali(finishDateStr, 14));
+    const metaStartDay = typeof row.__startDay === 'number' ? row.__startDay : undefined;
+    const metaFinishDay = typeof row.__finishDay === 'number' ? row.__finishDay : undefined;
+    const startDay = metaStartDay ?? existing?.startDay ?? extractDayFromJalali(startDateStr, 1);
+    const finishDay =
+      metaFinishDay ??
+      existing?.finishDay ??
+      Math.max(startDay, extractDayFromJalali(finishDateStr, Math.min(20, startDay + 1)));
     const plannedPercentAtDay10 =
       existing?.plannedPercentAtDay10 ?? estimatePlannedPctAtDay10(startDay, finishDay);
 
@@ -351,19 +650,23 @@ export function convertMappedRowsToTasks(
       resourceNames,
     };
 
+    const assignedId = allocateUniqueId(existing?.id);
+
     // If preserveManualOverrides is enabled and existing row had manual edits, keep overridden values while updating mspOriginal
     if (preserveManualOverrides && existing?.isManualOverride) {
       tasks.push({
         ...existing,
+        id: assignedId,
         mspOriginal,
       });
       return;
     }
 
     const status: TaskStatus = deriveTaskStatus(percentComplete, plannedPercentAtDay10, critical);
+    const responsibleFromRow = typeof row.__responsible === 'string' ? row.__responsible.trim() : '';
 
     tasks.push({
-      id: existing?.id ?? `MSP-${index + 101}`,
+      id: assignedId,
       wbs,
       taskName,
       discipline,
@@ -378,7 +681,7 @@ export function convertMappedRowsToTasks(
       finishDateStr,
       critical,
       status,
-      responsible: existing?.responsible ?? 'سرپرست اجرایی واحد',
+      responsible: existing?.responsible ?? (responsibleFromRow || 'سرپرست اجرایی واحد'),
       resourceNames,
       delayReason: existing?.delayReason ?? (status === 'delayed' ? 'نیازمند ثبت دلیل انحراف از سایت' : '—'),
       correctiveAction: existing?.correctiveAction ?? 'پایش روزانه در جلسه هماهنگی اورهال',

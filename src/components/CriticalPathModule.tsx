@@ -64,6 +64,8 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'ALL'>('ALL');
   const [criticalOnly, setCriticalOnly] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
 
   // Inline editing state
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -119,6 +121,13 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
       return true;
     });
   }, [tasks, filters.discipline, filters.area, statusFilter, criticalOnly, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleTasks.length / pageSize));
+  const safePageIndex = Math.min(pageIndex, totalPages - 1);
+  const pagedTasks = useMemo(() => {
+    const start = safePageIndex * pageSize;
+    return visibleTasks.slice(start, start + pageSize);
+  }, [visibleTasks, safePageIndex, pageSize]);
 
   const startInlineEdit = (task: OverhaulTask) => {
     setEditingTaskId(task.id);
@@ -509,7 +518,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   </td>
                 </tr>
               ) : (
-                visibleTasks.map((t) => {
+                pagedTasks.map((t) => {
                   const isEditing = editingTaskId === t.id && editDraft !== null;
                   const variance = Math.round((t.percentComplete - t.plannedPercentAtDay10) * 10) / 10;
                   const weightPct =
@@ -807,6 +816,61 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Footer */}
+        {visibleTasks.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="text-slate-600 dark:text-slate-400 tabular-nums">
+              نمایش ردیف{' '}
+              <strong>{formatNumberFa(safePageIndex * pageSize + 1)}</strong> تا{' '}
+              <strong>
+                {formatNumberFa(Math.min((safePageIndex + 1) * pageSize, visibleTasks.length))}
+              </strong>{' '}
+              از مجموع <strong>{formatNumberFa(visibleTasks.length)}</strong> فعالیت
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+                <span>تعداد در صفحه:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPageIndex(0);
+                  }}
+                  className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value={25}>۲۵</option>
+                  <option value={50}>۵۰</option>
+                  <option value={100}>۱۰۰</option>
+                  <option value={250}>۲۵۰</option>
+                </select>
+              </label>
+
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePageIndex === 0}
+                  onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  قبلی
+                </button>
+                <span className="px-2 tabular-nums text-slate-700 dark:text-slate-300">
+                  صفحه {formatNumberFa(safePageIndex + 1)} از {formatNumberFa(totalPages)}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePageIndex >= totalPages - 1}
+                  onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  بعدی
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Daily Technical Achievements (آیتم‌های مهم) */}

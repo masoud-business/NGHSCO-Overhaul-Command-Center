@@ -301,21 +301,30 @@ function renderAreaSharePiePng(dsSnap: DataSheetSnapshot): string {
   );
 
   const drawPieBlock = (
-    slices: Array<{ label: string; sharePct: number; actualHrs: number; color: string }>,
+    slices: Array<{
+      label: string;
+      sharePct: number;
+      baselineSharePct: number;
+      actualHrs: number;
+      baselineTotalHrs: number;
+      color: string;
+    }>,
     cx: number,
     cy: number,
     r: number,
     heading: string,
     legendX: number
   ) => {
+    const hasActuals = slices.some((s) => s.actualHrs > 0);
     ctx.fillStyle = '#1E293B';
     ctx.font = 'bold 11px Tahoma, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(heading, cx, 52);
+    ctx.fillText(hasActuals ? heading : `${heading} (مبنا)`, cx, 52);
 
     let angle = -Math.PI / 2;
     slices.forEach((s) => {
-      const sweep = (Math.max(0, s.sharePct) / 100) * Math.PI * 2;
+      const pct = hasActuals ? s.sharePct : s.baselineSharePct;
+      const sweep = (Math.max(0, pct) / 100) * Math.PI * 2;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, r, angle, angle + sweep);
@@ -339,13 +348,15 @@ function renderAreaSharePiePng(dsSnap: DataSheetSnapshot): string {
     ctx.textAlign = 'right';
     ctx.font = '10px Tahoma, sans-serif';
     slices.forEach((s) => {
+      const pct = hasActuals ? s.sharePct : s.baselineSharePct;
+      const hrs = hasActuals ? s.actualHrs : s.baselineTotalHrs;
       ctx.fillStyle = s.color;
       ctx.fillRect(legendX - 10, ly - 5, 9, 9);
       ctx.fillStyle = '#0F172A';
-      ctx.fillText(`${s.label}: ${s.sharePct.toFixed(0)}%`, legendX - 14, ly);
+      ctx.fillText(`${s.label}: ${pct.toFixed(0)}%`, legendX - 14, ly);
       ctx.fillStyle = '#64748B';
       ctx.font = '9px Tahoma, sans-serif';
-      ctx.fillText(`${Math.round(s.actualHrs).toLocaleString('en-US')} h`, legendX - 14, ly + 13);
+      ctx.fillText(`${Math.round(hrs).toLocaleString('en-US')} h`, legendX - 14, ly + 13);
       ctx.font = '10px Tahoma, sans-serif';
       ly += 36;
     });
