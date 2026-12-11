@@ -15,11 +15,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
   const handleDownloadPortableApp = async () => {
     setDownloadingPortable(true);
     try {
-      const resp = await fetch('/api/portable-app');
+      const resp = await fetch('/api/portable-app', { cache: 'no-store' });
       if (!resp.ok) {
         throw new Error('خطا در ساخت بسته آفلاین پرتابل.');
       }
-      const blob = await resp.blob();
+      const htmlText = await resp.text();
+      if (
+        !htmlText.trimStart().toLowerCase().startsWith('<!doctype html') ||
+        !htmlText.includes('id="root"')
+      ) {
+        throw new Error('فایل دریافت‌شده معتبر نیست. لطفاً یک بار صفحه را رفرش کرده و دوباره تلاش کنید.');
+      }
+      const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -29,13 +36,24 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       onNotify?.(
-        'نسخه پرتابل تک‌فایل (NGHSCO-Overhaul-Command-Center-Offline.html) دانلود شد — بدون نیاز به نصب IT، فقط رویش دابل‌کلیک کنید.'
+        'نسخه پرتابل تک‌فایل (NGHSCO-Overhaul-Command-Center-Offline.html) دانلود شد — در کامپیوتر با مرورگر Edge یا Chrome رویش دابل‌کلیک کنید.'
       );
       setShowGuideModal(false);
-    } catch {
-      onNotify?.('خطا در دانلود نسخه پرتابل آفلاین.');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'خطا در دانلود نسخه پرتابل آفلاین.');
     } finally {
       setDownloadingPortable(false);
+    }
+  };
+
+  const handleCopyCurrentUrl = async () => {
+    try {
+      const activeUrl = typeof window !== 'undefined' ? window.location.origin : '';
+      if (!activeUrl || activeUrl.startsWith('file:')) return;
+      await navigator.clipboard.writeText(activeUrl);
+      onNotify?.('لینک فعال فعلی برنامه کپی شد.');
+    } catch {
+      onNotify?.('لینک را از نوار آدرس بالای مرورگر کپی کنید.');
     }
   };
 
@@ -109,7 +127,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
                 روش ۱ (پیشنهادی برای سیستم‌های محدود IT): فایل تک‌نسخه آفلاین (.html)
               </div>
               <p className="text-xs leading-6 text-slate-700 dark:text-slate-300">
-                کل برنامه در قالب <strong>یک فایل HTML مستقل</strong> دانلود می‌شود. بدون نیاز به نصب نرم‌افزار (.exe)، بدون کدنویسی و بدون مجوز ادمین IT؛ کافیست روی سیستم کارخانه یا دسکتاپ فقط رویش دابل‌کلیک کنید تا در Edge یا Chrome اجرا شود و با اکسل/XML آفلاین کار کند.
+                کل برنامه در قالب <strong>یک فایل HTML مستقل</strong> دانلود می‌شود. بدون نیاز به نصب نرم‌افزار (.exe) و بدون مجوز IT؛ کافیست روی سیستم کارخانه فایل دانلودشده را مستقیماً با مرورگر <strong>Microsoft Edge</strong> یا <strong>Google Chrome</strong> باز کنید (روی دسکتاپ ذخیره کرده و رویش دابل‌کلیک کنید؛ در پیش‌نمایش‌گرهای متنی یا HTML Viewer موبایل باز نکنید).
               </p>
               <button
                 type="button"
@@ -127,13 +145,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
             {/* Option 2: Browser PWA Desktop App */}
             {!isInstalled && (
               <div className="rounded-xl border border-blue-200 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20 p-4 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200">
-                  {isIOS ? (
-                    <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-                  )}
-                  روش ۲: نصب مستقیم به عنوان اپلیکیشن دسکتاپ/موبایل (PWA)
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200">
+                    {isIOS ? (
+                      <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+                    )}
+                    روش ۲: نصب مستقیم به عنوان اپلیکیشن دسکتاپ/موبایل (PWA)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyCurrentUrl}
+                    className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    کپی لینک فعال
+                  </button>
                 </div>
                 {isInstallable ? (
                   <button
@@ -145,13 +172,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
                   </button>
                 ) : isIOS ? (
                   <p className="text-xs leading-6 text-slate-700 dark:text-slate-300">
-                    ۱. در نوار پایین مرورگر Safari روی دکمه <strong>Share</strong> بزنید.
+                    ۱. آدرس فعال برنامه را مستقیم در مرورگر Safari باز کنید (نه داخل قاب پیش‌نمایش).
                     <br />
-                    ۲. گزینه <strong>Add to Home Screen</strong> را انتخاب کنید.
+                    ۲. در نوار پایین روی دکمه <strong>Share</strong> و سپس <strong>Add to Home Screen</strong> بزنید.
                   </p>
                 ) : (
                   <p className="text-xs leading-6 text-slate-700 dark:text-slate-300">
-                    در مرورگر <strong>Microsoft Edge</strong> یا <strong>Google Chrome</strong> آدرس لینک برنامه را باز کنید، سپس از منوی بالا راست (<strong>⋮</strong> یا <strong>⋯</strong>) گزینه <strong>Apps &gt; Install this site as an app</strong> را بزنید تا آیکون اختصاصی برنامه روی دسکتاپ و Start Menu ویندوز ساخته شود (بدون نیاز به دسترسی ادمین IT).
+                    آدرس فعال برنامه را در تب مستقل مرورگر <strong>Microsoft Edge</strong> یا <strong>Google Chrome</strong> باز کنید (برای لینک عمومی Shared ابتدا از بالا راست محیط ساخت گزینه <strong>Share</strong> را فعال کنید)، سپس از منوی مرورگر گزینه <strong>Apps &gt; Install this site as an app</strong> را بزنید تا آیکون اختصاصی روی دسکتاپ و Start Menu ساخته شود.
                   </p>
                 )}
               </div>
