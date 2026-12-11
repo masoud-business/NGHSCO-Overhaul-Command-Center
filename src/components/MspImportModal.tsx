@@ -63,7 +63,10 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
   // Fresh Baseline Reset options
   const [projectName, setProjectName] = useState(projectState.projectName);
   const [plantUnit, setPlantUnit] = useState(projectState.plantUnit);
-  const [startDateJalali, setStartDateJalali] = useState(projectState.startDateJalali || '1405/10/01');
+  const [chartStartDateJalali, setChartStartDateJalali] = useState(
+    projectState.chartStartDateJalali || projectState.startDateJalali || '1405/09/18'
+  );
+  const [startDateJalali, setStartDateJalali] = useState(projectState.startDateJalali || '1405/09/20');
   const [totalDurationDays, setTotalDurationDays] = useState(projectState.totalDurationDays || 18);
   const [currentReportDay, setCurrentReportDay] = useState(1);
   const [zeroOutActuals, setZeroOutActuals] = useState(true);
@@ -76,7 +79,10 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
       setMode(initialMode);
       setProjectName(projectState.projectName);
       setPlantUnit(projectState.plantUnit);
-      setStartDateJalali(projectState.startDateJalali || '1405/10/01');
+      setChartStartDateJalali(
+        projectState.chartStartDateJalali || projectState.startDateJalali || '1405/09/18'
+      );
+      setStartDateJalali(projectState.startDateJalali || '1405/09/20');
       setTotalDurationDays(projectState.totalDurationDays || 18);
       setCurrentReportDay(1);
     }
@@ -87,8 +93,14 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
   const applyPreviewAndMeta = (parsed: MspImportPreview) => {
     setPreview(parsed);
     setMapping(parsed.suggestedMapping);
-    if (parsed.projectMeta?.startDateJalali) {
-      setStartDateJalali(parsed.projectMeta.startDateJalali);
+    const parsedStart = parsed.projectMeta?.startDateJalali;
+    if (parsedStart) {
+      setStartDateJalali(parsedStart);
+      if (parsedStart === '1405/09/20' || /09[_-]18/.test(parsed.fileName)) {
+        setChartStartDateJalali('1405/09/18');
+      } else {
+        setChartStartDateJalali(parsedStart);
+      }
     }
     if (parsed.projectMeta?.totalDurationDays) {
       setTotalDurationDays(parsed.projectMeta.totalDurationDays);
@@ -174,6 +186,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
         projectName,
         plantUnit,
         overhaulCycle: `دوره تعمیرات اساسی (${totalDurationDays} روزه)`,
+        chartStartDateJalali,
         startDateJalali,
         totalDurationDays,
         currentReportDay: zeroOutActuals ? 1 : currentReportDay,
@@ -295,7 +308,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
               <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
                 تنظیمات پایه‌گذاری پروژه جدید از MSP Baseline
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     عنوان پروژه جدید
@@ -309,19 +322,31 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    تاریخ شروع (شمسی)
+                    شروع نمودارها / شروع زودتر (شمسی)
                   </label>
                   <input
                     type="text"
-                    value={startDateJalali}
-                    onChange={(e) => setStartDateJalali(e.target.value)}
-                    placeholder="1405/10/01"
+                    value={chartStartDateJalali}
+                    onChange={(e) => setChartStartDateJalali(e.target.value)}
+                    placeholder="1405/09/18"
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    مدت کل برنامه (روز)
+                    شروع رسمی برنامه مبنا (Baseline)
+                  </label>
+                  <input
+                    type="text"
+                    value={startDateJalali}
+                    onChange={(e) => setStartDateJalali(e.target.value)}
+                    placeholder="1405/09/20"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    مدت برنامه مبنا (روز)
                   </label>
                   <input
                     type="number"
@@ -333,6 +358,9 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                   />
                 </div>
               </div>
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                در روزهای پیش‌شروع بین تاریخ شروع نمودارها و تاریخ شروع رسمی Baseline (مثلاً ۱۸ و ۱۹ آذر ناشی از قطع گاز)، برنامه مبنا و پیشرفت مورد انتظار ۰٪ لحاظ می‌شود و پلن رسمی از ۲۰ آذر محاسبه می‌گردد.
+              </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
                 <label className="inline-flex items-center gap-2 cursor-pointer">

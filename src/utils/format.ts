@@ -47,6 +47,18 @@ export function formatSignedHours(value: number): string {
   return `\u2066${sign}${formatNumberFa(Math.abs(rounded), 0)}\u2069`;
 }
 
+export function formatShortJalaliTick(dateJalali?: string, fallbackDay?: number): string {
+  const clean = (dateJalali ?? '').trim();
+  const match = clean.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (match) {
+    return toPersianDigits(`${match[2].padStart(2, '0')}/${match[3].padStart(2, '0')}`);
+  }
+  if (clean && !clean.startsWith('روز')) {
+    return toPersianDigits(clean);
+  }
+  return fallbackDay !== undefined ? toPersianDigits(String(fallbackDay)) : '—';
+}
+
 export const formatNum = formatNumberFa;
 export const formatPct = formatPercentFa;
 export const formatSignedPct = formatSignedPercentFa;

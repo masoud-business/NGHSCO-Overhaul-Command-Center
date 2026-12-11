@@ -15,6 +15,7 @@ export interface FreshBaselineOptions {
   projectName: string;
   plantUnit: string;
   overhaulCycle: string;
+  chartStartDateJalali?: string;
   startDateJalali: string;
   totalDurationDays: number;
   currentReportDay: number;
@@ -26,7 +27,7 @@ export interface FreshBaselineOptions {
   useExtractedResources?: boolean;
 }
 
-function advanceJalaliDate(startJalali: string, offsetDays: number): string {
+export function advanceJalaliDate(startJalali: string, offsetDays: number): string {
   const m = startJalali.trim().match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if (!m) return `روز ${offsetDays + 1}`;
   let year = Number(m[1]);
@@ -41,30 +42,67 @@ function advanceJalaliDate(startJalali: string, offsetDays: number): string {
       year += 1;
     }
   }
+  while (day < 1) {
+    month -= 1;
+    if (month < 1) {
+      month = 12;
+      year -= 1;
+    }
+    day += maxDayOfMonth(month);
+  }
   return `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`;
 }
 
 /**
+ * Returns exact non-negative calendar day offset from `fromJalali` to `toJalali` (0 if equal or invalid).
+ */
+export function jalaliDiffDays(fromJalali: string, toJalali: string): number {
+  const norm = (s: string) => {
+    const m = s.trim().match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if (!m) return null;
+    return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
+  };
+  const a = norm(fromJalali);
+  const b = norm(toJalali);
+  if (!a || !b || a === b) return 0;
+  for (let step = 1; step <= 60; step++) {
+    if (advanceJalaliDate(a, step) === b) return step;
+  }
+  return 0;
+}
+
+/**
  * Pure deterministic engine that initializes a brand-new OverhaulProjectState
- * from an uploaded MSP Baseline schedule (starting cleanly from Day 0/1 or
- * importing existing progress while recalculating the entire 1..N S-Curve
- * and Data Sheet planned baselines).
+ * from an uploaded MSP Baseline schedule.
+ * Supports an earlier `chartStartDateJalali` (e.g. 1405/09/18 unplanned early start)
+ * before the official Baseline `startDateJalali` (e.g. 1405/09/20), keeping planned
+ * Baseline & expected progress strictly at 0% on the pre-start headstart days.
  */
 export function buildFreshProjectFromMspBaseline(
   rawTasks: OverhaulTask[],
   currentState: OverhaulProjectState,
   options: FreshBaselineOptions
 ): OverhaulProjectState {
-  const duration = Math.max(1, Math.min(60, Math.round(options.totalDurationDays || 18)));
-  const activeDay = Math.max(1, Math.min(duration, Math.round(options.currentReportDay || 1)));
+  const baselineStart = options.startDateJalali.trim() || currentState.startDateJalali;
+  const chartStart = (options.chartStartDateJalali ?? baselineStart).trim() || baselineStart;
+  const preStartDays = Math.max(0, Math.min(15, jalaliDiffDays(chartStart, baselineStart)));
+
+  const baselineDuration = Math.max(1, Math.min(60, Math.round(options.totalDurationDays || 18)));
+  const totalTimelineDays = preStartDays + baselineDuration;
+  const activeDay = Math.max(1, Math.min(totalTimelineDays, Math.round(options.currentReportDay || 1)));
 
   const usedTaskIds = new Set<string>();
   const normalizedTasks: OverhaulTask[] = rawTasks.map((t, idx) => {
-    const startDay = Math.max(1, Math.min(duration, Math.round(t.startDay || 1)));
-    const finishDay = Math.max(
-      startDay,
-      Math.min(duration, Math.round(t.finishDay || Math.min(duration, startDay + 4)))
+    const rawStart = Math.max(1, Math.min(baselineDuration, Math.round(t.startDay || 1)));
+    const rawFinish = Math.max(
+      rawStart,
+      Math.min(baselineDuration, Math.round(t.finishDay || Math.min(baselineDuration, rawStart + 4)))
     );
+
+    // Shift task schedule onto full chart timeline so Baseline starts strictly at preStartDays + 1
+    const startDay = preStartDays + rawStart;
+    const finishDay = preStartDays + rawFinish;
+
     const span = Math.max(1, finishDay - startDay + 1);
     const elapsed = Math.max(0, Math.min(span, activeDay - startDay + 1));
     const plannedAtActiveDay =
@@ -88,8 +126,8 @@ export function buildFreshProjectFromMspBaseline(
       id: uniqueId,
       startDay,
       finishDay,
-      startDateStr: t.startDateStr || advanceJalaliDate(options.startDateJalali, startDay - 1),
-      finishDateStr: t.finishDateStr || advanceJalaliDate(options.startDateJalali, finishDay - 1),
+      startDateStr: t.startDateStr || advanceJalaliDate(baselineStart, rawStart - 1),
+      finishDateStr: t.finishDateStr || advanceJalaliDate(baselineStart, rawFinish - 1),
       plannedPercentAtDay10: plannedAtActiveDay,
       percentComplete: actualPct,
       actualWork,
@@ -125,7 +163,6 @@ export function buildFreshProjectFromMspBaseline(
     };
   });
 
-  // Accumulate planned daily man-hours per discipline & area across 1..duration
   const discTotals: Record<Discipline, number> = {
     Mechanical: 0,
     Electrical: 0,
@@ -139,17 +176,17 @@ export function buildFreshProjectFromMspBaseline(
   };
 
   const dailyPlanByDisc: Record<Discipline, number[]> = {
-    Mechanical: Array(duration).fill(0),
-    Electrical: Array(duration).fill(0),
-    Instrumentation: Array(duration).fill(0),
-    Refractory: Array(duration).fill(0),
+    Mechanical: Array(totalTimelineDays).fill(0),
+    Electrical: Array(totalTimelineDays).fill(0),
+    Instrumentation: Array(totalTimelineDays).fill(0),
+    Refractory: Array(totalTimelineDays).fill(0),
   };
   const dailyPlanByArea: Record<PlantArea, number[]> = {
-    Core: Array(duration).fill(0),
-    MHU: Array(duration).fill(0),
-    Utility: Array(duration).fill(0),
+    Core: Array(totalTimelineDays).fill(0),
+    MHU: Array(totalTimelineDays).fill(0),
+    Utility: Array(totalTimelineDays).fill(0),
   };
-  const dailyPlanTotal: number[] = Array(duration).fill(0);
+  const dailyPlanTotal: number[] = Array(totalTimelineDays).fill(0);
 
   let totalBaselineHrs = 0;
   let totalActualHrs = 0;
@@ -180,7 +217,7 @@ export function buildFreshProjectFromMspBaseline(
     const perDay = hrs / span;
     for (let d = t.startDay; d <= t.finishDay; d++) {
       const idx = d - 1;
-      if (idx >= 0 && idx < duration) {
+      if (idx >= preStartDays && idx < totalTimelineDays) {
         dailyPlanTotal[idx] += perDay;
         dailyPlanByDisc[t.discipline][idx] += perDay;
         dailyPlanByArea[t.area][idx] += perDay;
@@ -207,23 +244,28 @@ export function buildFreshProjectFromMspBaseline(
   const dailyProgress: DailyProgressRecord[] = [];
   const dataSheetRows: DailyDataSheetRow[] = [];
 
-  for (let i = 0; i < duration; i++) {
+  for (let i = 0; i < totalTimelineDays; i++) {
     const day = i + 1;
-    const dateJalali = advanceJalaliDate(options.startDateJalali, i);
-    const dayHrs = Math.round(dailyPlanTotal[i]);
-    cumTotal += dailyPlanTotal[i];
-    cumDisc.Mechanical += dailyPlanByDisc.Mechanical[i];
-    cumDisc.Electrical += dailyPlanByDisc.Electrical[i];
-    cumDisc.Instrumentation += dailyPlanByDisc.Instrumentation[i];
-    cumDisc.Refractory += dailyPlanByDisc.Refractory[i];
-    cumArea.Core += dailyPlanByArea.Core[i];
-    cumArea.MHU += dailyPlanByArea.MHU[i];
-    cumArea.Utility += dailyPlanByArea.Utility[i];
+    const isPreBaselineDay = i < preStartDays;
+    const dateJalali = advanceJalaliDate(chartStart, i);
+    const dayHrs = isPreBaselineDay ? 0 : Math.round(dailyPlanTotal[i]);
 
-    const cumPlanPct =
-      day === duration && totalBaselineHrs > 0
-        ? 100
-        : Math.min(100, safeDiv(cumTotal, totalBaselineHrs));
+    if (!isPreBaselineDay) {
+      cumTotal += dailyPlanTotal[i];
+      cumDisc.Mechanical += dailyPlanByDisc.Mechanical[i];
+      cumDisc.Electrical += dailyPlanByDisc.Electrical[i];
+      cumDisc.Instrumentation += dailyPlanByDisc.Instrumentation[i];
+      cumDisc.Refractory += dailyPlanByDisc.Refractory[i];
+      cumArea.Core += dailyPlanByArea.Core[i];
+      cumArea.MHU += dailyPlanByArea.MHU[i];
+      cumArea.Utility += dailyPlanByArea.Utility[i];
+    }
+
+    const cumPlanPct = isPreBaselineDay
+      ? 0
+      : day === totalTimelineDays && totalBaselineHrs > 0
+      ? 100
+      : Math.min(100, safeDiv(cumTotal, totalBaselineHrs));
 
     const isActualRecorded = day <= activeDay;
     const fracOfActive = activeDay > 0 ? day / activeDay : 0;
@@ -248,13 +290,13 @@ export function buildFreshProjectFromMspBaseline(
       actualCumPct,
       dailyPlannedHours: dayHrs,
       dailyActualHours: dailyActHrs,
-      weatherCondition: 'صاف',
+      weatherCondition: isPreBaselineDay ? 'شروع زودتر (قطع گاز سراسری)' : 'صاف',
       tempMin: 2,
       tempMax: 15,
       windSpeedKmh: 12,
       incidents: 0,
       nearMisses: 0,
-      safeDaysStreak: 151 + (isActualRecorded ? day : activeDay),
+      safeDaysStreak: 0,
     });
 
     const actHrsFor = (tot: number) =>
@@ -288,25 +330,38 @@ export function buildFreshProjectFromMspBaseline(
       coreActualPct: actPctFor(actualByArea.Core, areaTotals.Core),
       mhuActualPct: actPctFor(actualByArea.MHU, areaTotals.MHU),
       utilityActualPct: actPctFor(actualByArea.Utility, areaTotals.Utility),
-      overhaulPlanHrs: Math.round(day === duration ? totalBaselineHrs : cumTotal),
-      mechanicalPlanHrs: Math.round(day === duration ? discTotals.Mechanical : cumDisc.Mechanical),
-      electricalPlanHrs: Math.round(day === duration ? discTotals.Electrical : cumDisc.Electrical),
-      instrumentationPlanHrs: Math.round(
-        day === duration ? discTotals.Instrumentation : cumDisc.Instrumentation
-      ),
-      refractoryPlanHrs: Math.round(day === duration ? discTotals.Refractory : cumDisc.Refractory),
-      corePlanHrs: Math.round(day === duration ? areaTotals.Core : cumArea.Core),
-      mhuPlanHrs: Math.round(day === duration ? areaTotals.MHU : cumArea.MHU),
-      utilityPlanHrs: Math.round(day === duration ? areaTotals.Utility : cumArea.Utility),
-      overhaulPlanPct: Math.round(cumPlanPct),
-      overhaulPlanFixPct: Math.round(cumPlanPct),
+      overhaulPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? totalBaselineHrs : cumTotal),
+      mechanicalPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? discTotals.Mechanical : cumDisc.Mechanical),
+      electricalPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? discTotals.Electrical : cumDisc.Electrical),
+      instrumentationPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? discTotals.Instrumentation : cumDisc.Instrumentation),
+      refractoryPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? discTotals.Refractory : cumDisc.Refractory),
+      corePlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? areaTotals.Core : cumArea.Core),
+      mhuPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? areaTotals.MHU : cumArea.MHU),
+      utilityPlanHrs: isPreBaselineDay
+        ? 0
+        : Math.round(day === totalTimelineDays ? areaTotals.Utility : cumArea.Utility),
+      overhaulPlanPct: isPreBaselineDay ? 0 : Math.round(cumPlanPct),
+      overhaulPlanFixPct: isPreBaselineDay ? 0 : Math.round(cumPlanPct),
       minTemp: 2,
       maxTemp: 15,
-      weather: 'صاف',
+      weather: isPreBaselineDay ? 'شروع زودتر (قطع گاز)' : 'صاف',
     });
   }
 
-  // Build fresh manpower logs for days 1..activeDay
   const inferResourceDiscipline = (name: string): Discipline | 'General' => {
     if (/برق|سوئیچگیر|ترانس|رله|یو پی اس|ups/i.test(name)) return 'Electrical';
     if (/ابزاردقیق|کوردینه/i.test(name)) return 'Instrumentation';
@@ -333,7 +388,7 @@ export function buildFreshProjectFromMspBaseline(
           discipline: inferResourceDiscipline(r.name),
           plannedHeadcount: Math.max(
             Math.round(r.maxUnits) || 2,
-            Math.round(r.totalWorkHours / Math.max(1, duration * 8))
+            Math.round(r.totalWorkHours / Math.max(1, baselineDuration * 8))
           ),
           actualHeadcount: 0,
           loggedManHours: 0,
@@ -385,7 +440,7 @@ export function buildFreshProjectFromMspBaseline(
 
   const manpowerLogs: DailyManpowerLog[] = Array.from({ length: activeDay }, (_, i) => ({
     day: i + 1,
-    dateJalali: advanceJalaliDate(options.startDateJalali, i),
+    dateJalali: advanceJalaliDate(chartStart, i),
     entries: templateContractors.map((c) => ({
       ...c,
       actualHeadcount: options.zeroOutActuals ? 0 : c.plannedHeadcount,
@@ -403,15 +458,21 @@ export function buildFreshProjectFromMspBaseline(
       : st.blockerNote,
   }));
 
+  const preStartMsg =
+    preStartDays > 0
+      ? ` نمودارها از ${chartStart} آغاز می‌شوند و در ${preStartDays} روز پیش‌شروع (${Array.from({ length: preStartDays }, (_, k) => advanceJalaliDate(chartStart, k)).join(' و ')}) برنامه مبنا ۰٪ لحاظ شده است.`
+      : '';
+
   return {
     ...currentState,
     projectName: options.projectName.trim() || currentState.projectName,
     plantUnit: options.plantUnit.trim() || currentState.plantUnit,
-    overhaulCycle: options.overhaulCycle.trim() || `دوره تعمیرات اساسی (${duration} روزه)`,
-    startDateJalali: options.startDateJalali.trim() || currentState.startDateJalali,
-    totalDurationDays: duration,
+    overhaulCycle: options.overhaulCycle.trim() || `دوره تعمیرات اساسی (${baselineDuration} روزه)`,
+    chartStartDateJalali: chartStart,
+    startDateJalali: baselineStart,
+    totalDurationDays: totalTimelineDays,
     currentReportDay: activeDay,
-    lastMspSyncAt: `${advanceJalaliDate(options.startDateJalali, activeDay - 1)} — پایه‌گذاری جدید Baseline`,
+    lastMspSyncAt: `${advanceJalaliDate(chartStart, activeDay - 1)} — پایه‌گذاری جدید Baseline`,
     mspFileName: options.fileName,
     supervisors: options.keepSupervisors ? currentState.supervisors : [],
     tasks: normalizedTasks,
@@ -423,7 +484,146 @@ export function buildFreshProjectFromMspBaseline(
     achievements: options.zeroOutActuals ? [] : currentState.achievements,
     directives: options.zeroOutActuals ? [] : currentState.directives,
     executiveSummaryNote: options.zeroOutActuals
-      ? `پروژه جدید «${options.projectName || currentState.projectName}» بر اساس فایل MSP Baseline (${options.fileName}) با ${normalizedTasks.length} بسته کاری و مجموع ${Math.round(totalBaselineHrs).toLocaleString('en-US')} نفر-ساعت مبنا برای دوره ${duration} روزه از ابتدا پایه‌گذاری شد. آماده ثبت پیشرفت واقعی روزانه از روز ۱.`
-      : `برنامه مبنای جدید از فایل ${options.fileName} با ${normalizedTasks.length} فعالیت و مجموع ${Math.round(totalBaselineHrs).toLocaleString('en-US')} نفر-ساعت جایگزین شد.`,
+      ? `پروژه جدید «${options.projectName || currentState.projectName}» بر اساس فایل MSP Baseline (${options.fileName}) با ${normalizedTasks.length} بسته کاری و مجموع ${Math.round(totalBaselineHrs).toLocaleString('en-US')} نفر-ساعت مبنا (شروع رسمی برنامه: ${baselineStart}) پایه‌گذاری شد.${preStartMsg}`
+      : `برنامه مبنای جدید از فایل ${options.fileName} با ${normalizedTasks.length} فعالیت و مجموع ${Math.round(totalBaselineHrs).toLocaleString('en-US')} نفر-ساعت جایگزین شد.${preStartMsg}`,
+  };
+}
+
+/**
+ * Prepends 0%-baseline pre-start days to an already loaded project state when the
+ * chart start date (e.g. 1405/09/18 due to unexpected gas cut) precedes official Baseline start (1405/09/20).
+ */
+export function applyDualStartDatesToState(
+  state: OverhaulProjectState,
+  chartStartJalali: string,
+  baselineStartJalali: string
+): OverhaulProjectState {
+  const newChartStart = chartStartJalali.trim() || baselineStartJalali;
+  const newBaselineStart = baselineStartJalali.trim() || state.startDateJalali;
+  const targetPreDays = Math.max(0, Math.min(15, jalaliDiffDays(newChartStart, newBaselineStart)));
+
+  const oldChartStart = (state.chartStartDateJalali || state.startDateJalali).trim();
+  const oldPreDays = Math.max(0, Math.min(15, jalaliDiffDays(oldChartStart, state.startDateJalali)));
+  const baselineDuration = Math.max(1, state.totalDurationDays - oldPreDays);
+  const nextTotalDays = targetPreDays + baselineDuration;
+
+  const baseTasks = state.tasks.map((t) => {
+    const rawStart = Math.max(1, t.startDay - oldPreDays);
+    const rawFinish = Math.max(rawStart, t.finishDay - oldPreDays);
+    return {
+      ...t,
+      startDay: targetPreDays + rawStart,
+      finishDay: targetPreDays + rawFinish,
+      startDateStr: advanceJalaliDate(newBaselineStart, rawStart - 1),
+      finishDateStr: advanceJalaliDate(newBaselineStart, rawFinish - 1),
+    };
+  });
+
+  const existingBaseDaily = state.dailyProgress.slice(oldPreDays);
+  const existingBaseSheet = state.dataSheetRows.slice(oldPreDays);
+
+  const preDaily: DailyProgressRecord[] = Array.from({ length: targetPreDays }, (_, i) => ({
+    day: i + 1,
+    dateJalali: advanceJalaliDate(newChartStart, i),
+    baselineCumPct: 0,
+    revisedCumPct: 0,
+    actualCumPct: 0,
+    dailyPlannedHours: 0,
+    dailyActualHours: 0,
+    weatherCondition: 'شروع زودتر (قطع گاز سراسری)',
+    tempMin: 2,
+    tempMax: 15,
+    windSpeedKmh: 12,
+    incidents: 0,
+    nearMisses: 0,
+    safeDaysStreak: 0,
+  }));
+
+  const reindexedBaseDaily: DailyProgressRecord[] = existingBaseDaily.map((r, i) => ({
+    ...r,
+    day: targetPreDays + i + 1,
+    dateJalali: advanceJalaliDate(newBaselineStart, i),
+  }));
+
+  const preSheet: DailyDataSheetRow[] = Array.from({ length: targetPreDays }, (_, i) => ({
+    day: i + 1,
+    dateJalali: advanceJalaliDate(newChartStart, i),
+    overhaulActualHrs: 0,
+    mechanicalActualHrs: 0,
+    electricalActualHrs: 0,
+    instrumentationActualHrs: 0,
+    refractoryActualHrs: 0,
+    coreActualHrs: 0,
+    mhuActualHrs: 0,
+    utilityActualHrs: 0,
+    overhaulActualPct: 0,
+    mechanicalActualPct: 0,
+    electricalActualPct: 0,
+    instrumentationActualPct: 0,
+    refractoryActualPct: 0,
+    coreActualPct: 0,
+    mhuActualPct: 0,
+    utilityActualPct: 0,
+    overhaulPlanHrs: 0,
+    mechanicalPlanHrs: 0,
+    electricalPlanHrs: 0,
+    instrumentationPlanHrs: 0,
+    refractoryPlanHrs: 0,
+    corePlanHrs: 0,
+    mhuPlanHrs: 0,
+    utilityPlanHrs: 0,
+    overhaulPlanPct: 0,
+    overhaulPlanFixPct: 0,
+    minTemp: 2,
+    maxTemp: 15,
+    weather: 'شروع زودتر (قطع گاز)',
+  }));
+
+  const reindexedBaseSheet: DailyDataSheetRow[] = existingBaseSheet.map((r, i) => ({
+    ...r,
+    day: targetPreDays + i + 1,
+    dateJalali: advanceJalaliDate(newBaselineStart, i),
+  }));
+
+  const deltaPre = targetPreDays - oldPreDays;
+  const nextReportDay = Math.max(1, Math.min(nextTotalDays, state.currentReportDay + deltaPre));
+
+  const templateEntries =
+    state.manpowerLogs[0]?.entries.map((e) => ({
+      ...e,
+      actualHeadcount: 0,
+      loggedManHours: 0,
+    })) ?? [];
+
+  const nextManpowerLogs: DailyManpowerLog[] =
+    deltaPre > 0
+      ? [
+          ...Array.from({ length: targetPreDays }, (_, i) => ({
+            day: i + 1,
+            dateJalali: advanceJalaliDate(newChartStart, i),
+            entries: templateEntries.map((e) => ({ ...e })),
+          })),
+          ...state.manpowerLogs.slice(oldPreDays).map((m, i) => ({
+            ...m,
+            day: targetPreDays + i + 1,
+            dateJalali: advanceJalaliDate(newBaselineStart, i),
+          })),
+        ]
+      : state.manpowerLogs.slice(oldPreDays - targetPreDays).map((m, i) => ({
+          ...m,
+          day: i + 1,
+          dateJalali: advanceJalaliDate(newChartStart, i),
+        }));
+
+  return {
+    ...state,
+    chartStartDateJalali: newChartStart,
+    startDateJalali: newBaselineStart,
+    totalDurationDays: nextTotalDays,
+    currentReportDay: nextReportDay,
+    tasks: baseTasks,
+    dailyProgress: [...preDaily, ...reindexedBaseDaily],
+    dataSheetRows: [...preSheet, ...reindexedBaseSheet],
+    manpowerLogs: nextManpowerLogs,
   };
 }

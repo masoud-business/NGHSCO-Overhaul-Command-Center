@@ -44,6 +44,13 @@ export interface ExecutiveKpiSummary {
   manualOverrideCount: number;
   criticalTaskCount: number;
   delayedTaskCount: number;
+  completedTaskCount: number;
+  totalTaskCount: number;
+  requiredDailyBurnHours: number;
+  remainingBaselineDays: number;
+  activePermitsTotal: number;
+  issuedTodayPermitsTotal: number;
+  closedPermitsTotal: number;
 }
 
 export interface SCurvePoint {
@@ -288,10 +295,21 @@ export function computeExecutiveKpis(
     filters.discipline
   );
 
-  // HSE & Weather
+  // HSE Permits & Weather
   const logsUpToDay = state.dailyProgress.filter((d) => d.day <= effectiveActualDay);
   const totalIncidents = logsUpToDay.reduce((a, d) => a + d.incidents, 0);
   const totalNearMisses = logsUpToDay.reduce((a, d) => a + d.nearMisses, 0);
+  const permitList = state.permitCategories ?? [];
+  const activePermitsTotal = permitList.reduce((a, p) => a + (p.activeCount || 0), 0);
+  const issuedTodayPermitsTotal = permitList.reduce((a, p) => a + (p.issuedToday || 0), 0);
+  const closedPermitsTotal = permitList.reduce((a, p) => a + (p.closedCount || 0), 0);
+
+  const completedTaskCount = filtered.filter((t) => t.percentComplete >= 100 || t.status === 'completed').length;
+  const remainingBaselineDays = Math.max(0, state.totalDurationDays - effectiveActualDay);
+  const requiredDailyBurnHours =
+    remainingBaselineDays > 0
+      ? Math.round(remainingHours / remainingBaselineDays)
+      : remainingHours;
 
   return {
     totalBaselineHours,
@@ -326,6 +344,13 @@ export function computeExecutiveKpis(
     manualOverrideCount: filtered.filter((t) => t.isManualOverride).length,
     criticalTaskCount: filtered.filter((t) => t.critical).length,
     delayedTaskCount: filtered.filter((t) => t.status === 'delayed' || t.status === 'halted').length,
+    completedTaskCount,
+    totalTaskCount: filtered.length,
+    requiredDailyBurnHours,
+    remainingBaselineDays,
+    activePermitsTotal,
+    issuedTodayPermitsTotal,
+    closedPermitsTotal,
   };
 }
 
@@ -1114,7 +1139,10 @@ export function buildOfflineStoAuditReport(
   const laggingDisc = [...ds.disciplineDonuts].sort((a, b) => a.varianceHrs - b.varianceHrs)[0];
   const leadingDisc = [...ds.disciplineDonuts].sort((a, b) => b.actualPct - a.actualPct)[0];
   const activeStages = state.coordinationStages.filter((s) => s.status === 'at_risk' || s.status === 'active');
-  const totalPermits = state.coordinationStages.reduce((s, st) => s + st.activePermits, 0);
+  const permitList = state.permitCategories ?? [];
+  const totalPermits = permitList.length
+    ? permitList.reduce((s, p) => s + p.activeCount, 0)
+    : state.coordinationStages.reduce((s, st) => s + st.activePermits, 0);
 
   return [
     `# گزارش تحلیل مهندسی آفلاین اورهال (${state.projectName})`,
@@ -1122,7 +1150,7 @@ export function buildOfflineStoAuditReport(
     '## ۱. وضعیت کلان پیشرفت (منبع: شیت واقعی Data و WBS)',
     `- **آخرین روز ثبت‌شده شیت Data (روز ${ds.activeDay} — ${ds.activeDateJalali}):** پیشرفت واقعی **${ds.overhaulActualPct}٪** (${ds.overhaulActualHrs.toLocaleString('en-US')} نفر-ساعت) در برابر برنامه مبنا **${ds.overhaulPlanPct}٪** (${ds.overhaulPlanHrs.toLocaleString('en-US')} نفر-ساعت) و برنامه اصلاحی **${ds.overhaulPlanFixPct}٪**.`,
     `- **انحراف کل و شاخص زمانی:** انحراف تجمعی شیت Data برابر **${ds.variancePct}٪** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} نفر-ساعت) و شاخص **SPI = ${ds.spi}** است. حجم کل برنامه ${ds.totalDays} روزه: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** نفر-ساعت (باقی‌مانده: ${ds.remainingPlanHrs.toLocaleString('en-US')} نفر-ساعت).`,
-    `- **تحلیل WBS تفصیلی (MS Project — روز ${filters.reportDay}):** پیشرفت وزنی ${kpis.actualProgressPct}٪ در برابر ${kpis.plannedProgressPct}٪ (SPI = ${kpis.spi})، پیش‌بینی اتمام (EAC): روز **${kpis.forecastFinishDay}** (${kpis.forecastDelayDays > 0 ? `+${kpis.forecastDelayDays} روز تاخیر` : 'مطابق برنامه'}).`,
+    `- **تحلیل WBS تفصیلی (MS Project — تاریخ ${state.dailyProgress[filters.reportDay - 1]?.dateJalali ?? `روز ${filters.reportDay}`}):** پیشرفت وزنی ${kpis.actualProgressPct}٪ در برابر ${kpis.plannedProgressPct}٪ (SPI = ${kpis.spi})، تکمیل ${kpis.completedTaskCount} از ${kpis.totalTaskCount} بسته کاری و نرخ مورد نیاز ${kpis.requiredDailyBurnHours.toLocaleString('en-US')} نفر-ساعت/روز.`,
     '',
     '## ۲. ریشه‌یابی گلوگاه‌های گرایشی و نواحی',
     `- **بیشترین عقب‌ماندگی نفر-ساعت (شیت Data):** گرایش **${laggingDisc.label}** با ${laggingDisc.actualHrs.toLocaleString('en-US')} نفر-ساعت واقعی در برابر ${laggingDisc.planHrs.toLocaleString('en-US')} برنامه‌ای (انحراف ${laggingDisc.varianceHrs.toLocaleString('en-US')} نفر-ساعت، پیشرفت ${laggingDisc.actualPct}٪).`,
@@ -1134,7 +1162,7 @@ export function buildOfflineStoAuditReport(
       (t, i) =>
         `${i + 1}. **[${t.wbs}] ${t.taskName}** (${DISCIPLINE_LABELS[t.discipline]} / ${AREA_LABELS[t.area]}) — واقعی ${t.percentComplete}٪ در برابر برنامه ${t.plannedPercentAtDay10}٪ | اقدام جبرانی: ${t.correctiveAction}`
     ),
-    `- **وضعیت سامانه هماهنگی و مجوزها (PTW):** مجموع **${totalPermits}** مجوز کار فعال در ${activeStages.length} گلوگاه اجرایی (${activeStages.map((s) => s.shortTitle).join('، ')}).`,
+    `- **وضعیت پرمیت‌های ایمنی (PTW):** مجموع **${totalPermits}** پرمیت فعال (${permitList.map((p) => `${p.typeName}: ${p.activeCount}`).join(' · ')}) هم‌زمان با پایش ${activeStages.length} گلوگاه اجرایی.`,
     '',
     '## ۴. توصیه‌های عملیاتی ۲۴ ساعت آینده (بدون نیاز به اینترنت)',
     `1. **تمرکز منابع بر ${laggingDisc.label} و ناحیه Core:** جبران کسری ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} نفر-ساعتی از طریق همپوشانی شیفت شب و حذف تداخل داربست/نسوز.`,

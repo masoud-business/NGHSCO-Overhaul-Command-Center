@@ -8,13 +8,16 @@ import {
   GitBranch,
   Plus,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
-import type { CoordinationStage } from '../types/overhaul';
+import type { CoordinationStage, WorkPermitCategory } from '../types/overhaul';
 import { formatNum, formatPct } from '../utils/format';
 
 interface CoordinationFlowchartProps {
   stages: CoordinationStage[];
+  permitCategories?: WorkPermitCategory[];
   onChangeStages: (stages: CoordinationStage[]) => void;
+  onChangePermits?: (permits: WorkPermitCategory[]) => void;
 }
 
 const STATUS_META: Record<
@@ -58,7 +61,9 @@ const LEAD_LABELS: Record<CoordinationStage['leadDiscipline'], string> = {
 
 export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
   stages,
+  permitCategories = [],
   onChangeStages,
+  onChangePermits,
 }) => {
   const sortedStages = useMemo(
     () => [...stages].sort((a, b) => a.order - b.order),
@@ -72,7 +77,13 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
     sortedStages.find((s) => s.id === selectedId) ?? sortedStages[0] ?? null;
 
   const summary = useMemo(() => {
-    const totalPermits = sortedStages.reduce((s, st) => s + st.activePermits, 0);
+    const activePermitsFromCategories = permitCategories.reduce((s, p) => s + (p.activeCount || 0), 0);
+    const issuedTodayPermits = permitCategories.reduce((s, p) => s + (p.issuedToday || 0), 0);
+    const closedPermits = permitCategories.reduce((s, p) => s + (p.closedCount || 0), 0);
+    const totalPermits =
+      permitCategories.length > 0
+        ? activePermitsFromCategories
+        : sortedStages.reduce((s, st) => s + st.activePermits, 0);
     const completedCount = sortedStages.filter((s) => s.status === 'completed').length;
     const atRiskCount = sortedStages.filter((s) => s.status === 'at_risk').length;
     const avgProgress =
@@ -81,8 +92,39 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
             sortedStages.reduce((s, st) => s + st.progressPct, 0) / sortedStages.length
           )
         : 0;
-    return { totalPermits, completedCount, atRiskCount, avgProgress };
-  }, [sortedStages]);
+    return {
+      totalPermits,
+      issuedTodayPermits,
+      closedPermits,
+      completedCount,
+      atRiskCount,
+      avgProgress,
+    };
+  }, [sortedStages, permitCategories]);
+
+  const handlePatchPermit = (id: string, patch: Partial<WorkPermitCategory>) => {
+    if (!onChangePermits) return;
+    onChangePermits(permitCategories.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const handleAddPermit = () => {
+    if (!onChangePermits) return;
+    const nextItem: WorkPermitCategory = {
+      id: `PTW-${Date.now().toString().slice(-4)}`,
+      typeName: 'پرمیت تخصصی جدید',
+      nature: 'عملیات ویژه شیفت',
+      activeCount: 1,
+      issuedToday: 1,
+      closedCount: 0,
+      notes: 'تایید مشترک بهره‌برداری و HSE',
+    };
+    onChangePermits([...permitCategories, nextItem]);
+  };
+
+  const handleDeletePermit = (id: string) => {
+    if (!onChangePermits) return;
+    onChangePermits(permitCategories.filter((p) => p.id !== id));
+  };
 
   const updateStage = (id: string, patch: Partial<CoordinationStage>) => {
     onChangeStages(
@@ -138,10 +180,10 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
           <p className="text-xs text-slate-500 dark:text-slate-400">مجوزهای کار فعال (Active PTW)</p>
           <p className="mt-1 text-2xl font-bold text-blue-600 dark:text-blue-400 tabular-nums">
             {formatNum(summary.totalPermits)}
-            <span className="mr-1.5 text-xs font-medium text-slate-500">مجوز باز</span>
+            <span className="mr-1.5 text-xs font-medium text-slate-500">مجوز فعال</span>
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            تحت پایش مشترک بهره‌برداری و HSE
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            صادره امروز: {formatNum(summary.issuedTodayPermits)} · بسته‌شده: {formatNum(summary.closedPermits)}
           </p>
         </div>
 
@@ -503,6 +545,139 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Editable Work Permits by Type & Nature Manager */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                مدیریت و ویرایش تعداد پرمیت‌ها بر اساس نوع و ماهیت درخواست (PTW)
+              </h3>
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              تغییر تعداد پرمیت‌های فعال، صادره امروز و بسته‌شده برای هر نوع درخواست، بلافاصله در کارت HSE اتاق فرمان مدیریتی و گزارش‌ها به‌روزرسانی می‌شود.
+            </p>
+          </div>
+          {onChangePermits && (
+            <button
+              type="button"
+              onClick={handleAddPermit}
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors self-start cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              افزودن نوع پرمیت
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table className="w-full text-right text-xs border-collapse">
+            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-[11px]">
+              <tr>
+                <th className="py-2.5 px-2.5 font-semibold">نوع پرمیت</th>
+                <th className="py-2.5 px-2.5 font-semibold">ماهیت درخواست و دامنه کار</th>
+                <th className="py-2.5 px-2 text-center font-semibold">پرمیت فعال</th>
+                <th className="py-2.5 px-2 text-center font-semibold">صادره امروز</th>
+                <th className="py-2.5 px-2 text-center font-semibold">بسته‌شده / تحویل</th>
+                <th className="py-2.5 px-2.5 font-semibold">توضیحات / ضوابط HSE</th>
+                {onChangePermits && <th className="py-2.5 px-2 text-center font-semibold">حذف</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {permitCategories.map((p) => (
+                <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <td className="p-2">
+                    <input
+                      type="text"
+                      aria-label={`نوع پرمیت ${p.typeName}`}
+                      value={p.typeName}
+                      onChange={(e) => handlePatchPermit(p.id, { typeName: e.target.value })}
+                      className="w-40 font-semibold rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
+                    />
+                  </td>
+                  <td className="p-2">
+                    <input
+                      type="text"
+                      aria-label={`ماهیت درخواست ${p.typeName}`}
+                      value={p.nature}
+                      onChange={(e) => handlePatchPermit(p.id, { nature: e.target.value })}
+                      className="w-56 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
+                    />
+                  </td>
+                  <td className="p-2 text-center">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      aria-label={`تعداد فعال ${p.typeName}`}
+                      value={p.activeCount}
+                      onChange={(e) =>
+                        handlePatchPermit(p.id, {
+                          activeCount: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-20 text-center font-bold rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 px-2 py-1 text-xs tabular-nums"
+                    />
+                  </td>
+                  <td className="p-2 text-center">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      aria-label={`صادره امروز ${p.typeName}`}
+                      value={p.issuedToday}
+                      onChange={(e) =>
+                        handlePatchPermit(p.id, {
+                          issuedToday: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-20 text-center font-semibold rounded border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 px-2 py-1 text-xs tabular-nums"
+                    />
+                  </td>
+                  <td className="p-2 text-center">
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      aria-label={`بسته شده ${p.typeName}`}
+                      value={p.closedCount}
+                      onChange={(e) =>
+                        handlePatchPermit(p.id, {
+                          closedCount: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-20 text-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs tabular-nums"
+                    />
+                  </td>
+                  <td className="p-2">
+                    <input
+                      type="text"
+                      aria-label={`توضیحات ${p.typeName}`}
+                      value={p.notes}
+                      onChange={(e) => handlePatchPermit(p.id, { notes: e.target.value })}
+                      className="w-52 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs"
+                    />
+                  </td>
+                  {onChangePermits && (
+                    <td className="p-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePermit(p.id)}
+                        aria-label={`حذف ${p.typeName}`}
+                        className="p-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 };

@@ -34,6 +34,7 @@ import {
   DISCIPLINE_LABELS,
   formatNumberFa,
   formatPercentFa,
+  formatShortJalaliTick,
   toPersianDigits,
 } from '../utils/format';
 import { exportElementToA4Pdf } from '../utils/pdfExport';
@@ -84,11 +85,12 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
     direction: 'rtl' as const,
   };
 
-  // Chart Data: 18-day cumulative hours Area/Line from Data Sheet
+  // Chart Data: cumulative hours Area/Line from Data Sheet
   const dsTrendData = useMemo(
     () =>
       state.dataSheetRows.map((r) => ({
-        dayLabel: `روز ${toPersianDigits(r.day)}`,
+        dayLabel: formatShortJalaliTick(r.dateJalali, r.day),
+        fullDate: r.dateJalali,
         planHrs: r.overhaulPlanHrs,
         actualHrs: r.overhaulActualHrs,
         planPct: r.overhaulPlanPct,
@@ -129,7 +131,8 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
   const burnRateData = useMemo(
     () =>
       state.dailyProgress.map((d) => ({
-        dayLabel: `D${d.day}`,
+        dayLabel: formatShortJalaliTick(d.dateJalali, d.day),
+        fullDate: d.dateJalali,
         plannedHrs: d.dailyPlannedHours,
         actualHrs: d.dailyActualHours,
       })),
@@ -218,11 +221,11 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
         {/* SECTION A: Progress & S-Curve Charts */}
         {showProgress && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Chart 1: Executive S-Curve + Forecast EAC */}
+            {/* Chart 1: Executive S-Curve */}
             <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <div className="mb-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  ۱. منحنی S پیشرفت تجمعی (برنامه مبنا، واقعی و پیش‌بینی EAC)
+                  ۱. منحنی S پیشرفت تجمعی (برنامه مبنا، واقعی و مسیر تکمیل)
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   مقایسه روند تجمعی کل اورهال همراه با میله‌های پیشرفت روزانه
@@ -232,9 +235,24 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={sCurve} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                    <XAxis dataKey="day" tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(d) => `D${d}`} />
+                    <XAxis
+                      dataKey="day"
+                      tick={{ fontSize: 10.5, fill: axisColor }}
+                      tickFormatter={(d) =>
+                        formatShortJalaliTick(
+                          sCurve.find((p) => p.day === Number(d))?.dateJalali,
+                          Number(d)
+                        )
+                      }
+                    />
                     <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(v) => `${v}%`} />
-                    <Tooltip contentStyle={tooltipStyle} />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      labelFormatter={(label) => {
+                        const pt = sCurve.find((p) => p.day === Number(label));
+                        return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(label ?? ''))})`;
+                      }}
+                    />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     <Bar
                       dataKey="dailyActualPct"
@@ -265,7 +283,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                     <Line
                       type="monotone"
                       dataKey="forecastPct"
-                      name="پیش‌بینی اتمام (EAC)"
+                      name="مسیر تکمیل (Forecast)"
                       stroke="#DC2626"
                       strokeWidth={2}
                       strokeDasharray="5 3"
@@ -616,7 +634,16 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={productivity} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                    <XAxis dataKey="day" tick={{ fontSize: 10, fill: axisColor }} tickFormatter={(d) => `D${d}`} />
+                    <XAxis
+                      dataKey="day"
+                      tick={{ fontSize: 10, fill: axisColor }}
+                      tickFormatter={(d) =>
+                        formatShortJalaliTick(
+                          productivity.find((p) => p.day === Number(d))?.dateJalali,
+                          Number(d)
+                        )
+                      }
+                    />
                     <YAxis yAxisId="left" tick={{ fontSize: 10, fill: axisColor }} />
                     <YAxis
                       yAxisId="right"
@@ -624,7 +651,13 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                       domain={[0, 10]}
                       tick={{ fontSize: 10, fill: axisColor }}
                     />
-                    <Tooltip contentStyle={tooltipStyle} />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      labelFormatter={(label) => {
+                        const pt = productivity.find((p) => p.day === Number(label));
+                        return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(label ?? ''))})`;
+                      }}
+                    />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     <Bar
                       yAxisId="left"

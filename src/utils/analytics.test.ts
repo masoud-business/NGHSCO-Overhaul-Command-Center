@@ -22,7 +22,10 @@ import {
   parseWorkHours,
   suggestColumnMapping,
 } from './mspParser';
-import { buildFreshProjectFromMspBaseline } from './baselineBuilder';
+import {
+  applyDualStartDatesToState,
+  buildFreshProjectFromMspBaseline,
+} from './baselineBuilder';
 import { deduplicateTasks } from './storage';
 
 test('seed dataset baseline man-hours strictly equals 29,456', () => {
@@ -358,6 +361,90 @@ test('convertMappedRowsToTasks and deduplicateTasks guarantee unique IDs across 
   const healed = deduplicateTasks(corrupted);
   assert.equal(new Set(healed.map((t) => t.id)).size, 4);
 });
+
+test('dual start dates (1405/09/18 chart start vs 1405/09/20 official baseline) keep 0% baseline on pre-start days and permits KPI aggregates edits', () => {
+  const xmlPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_aeeecbbb.xml'
+  );
+  const xmlText = fs.readFileSync(xmlPath, 'utf8');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_18.2BASELINE0.xml');
+  const tasks = convertMappedRowsToTasks(preview.rawRows, preview.suggestedMapping, [], false);
+  const base = createInitialProjectState();
+
+  const dualFresh = buildFreshProjectFromMspBaseline(tasks, base, {
+    projectName: base.projectName,
+    plantUnit: base.plantUnit,
+    overhaulCycle: 'شروع ۱۸ آذر / مبنای ۲۰ آذر',
+    chartStartDateJalali: '1405/09/18',
+    startDateJalali: '1405/09/20',
+    totalDurationDays: 20,
+    currentReportDay: 1,
+    fileName: preview.fileName,
+    zeroOutActuals: true,
+    keepSupervisors: true,
+    keepContractors: false,
+    extractedResources: preview.projectMeta?.resourcesFound,
+    useExtractedResources: true,
+  });
+
+  // 2 pre-start days (09/18, 09/19) + 20 official baseline days = 22 total timeline days
+  assert.equal(dualFresh.totalDurationDays, 22);
+  assert.equal(dualFresh.dailyProgress.length, 22);
+  assert.equal(dualFresh.dailyProgress[0].dateJalali, '1405/09/18');
+  assert.equal(dualFresh.dailyProgress[1].dateJalali, '1405/09/19');
+  assert.equal(dualFresh.dailyProgress[2].dateJalali, '1405/09/20');
+  assert.equal(dualFresh.dailyProgress[21].dateJalali, '1405/10/09');
+
+  // Pre-start days must stay strictly 0% Baseline / Plan
+  assert.equal(dualFresh.dailyProgress[0].baselineCumPct, 0);
+  assert.equal(dualFresh.dailyProgress[1].baselineCumPct, 0);
+  assert.equal(dualFresh.dailyProgress[0].dailyPlannedHours, 0);
+  assert.equal(dualFresh.dailyProgress[1].dailyPlannedHours, 0);
+  assert.equal(dualFresh.dataSheetRows[0].overhaulPlanHrs, 0);
+  assert.equal(dualFresh.dataSheetRows[1].overhaulPlanHrs, 0);
+  assert.equal(dualFresh.dataSheetRows[0].overhaulPlanPct, 0);
+  assert.equal(dualFresh.dataSheetRows[1].overhaulPlanPct, 0);
+
+  // Official baseline begins progressing on Day 3 (1405/09/20) and reaches 100% (30,021h) on Day 22
+  assert.ok(dualFresh.dailyProgress[2].baselineCumPct > 0);
+  assert.equal(dualFresh.dailyProgress[21].baselineCumPct, 100);
+  assert.equal(dualFresh.dataSheetRows[21].overhaulPlanHrs, 30021);
+
+  const scurve = computeSCurveSeries(dualFresh, {
+    reportDay: 1,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  assert.equal(scurve.length, 22);
+  assert.equal(scurve[0].baselinePct, 0);
+  assert.equal(scurve[1].baselinePct, 0);
+  assert.ok(scurve[2].baselinePct > 0);
+
+  // applyDualStartDatesToState also works on an existing project state
+  const shiftedBase = applyDualStartDatesToState(base, '1405/09/18', '1405/09/20');
+  assert.equal(shiftedBase.totalDurationDays, base.totalDurationDays + 2);
+  assert.equal(shiftedBase.dailyProgress[0].dateJalali, '1405/09/18');
+  assert.equal(shiftedBase.dailyProgress[0].baselineCumPct, 0);
+  assert.equal(shiftedBase.dailyProgress[1].baselineCumPct, 0);
+  assert.equal(shiftedBase.dailyProgress[2].dateJalali, '1405/09/20');
+
+  // Dynamic Work Permits KPI updates
+  base.permitCategories[0] = {
+    ...base.permitCategories[0],
+    activeCount: 28,
+    issuedToday: 9,
+  };
+  const kpis = computeExecutiveKpis(base, {
+    reportDay: base.currentReportDay,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  assert.equal(kpis.activePermitsTotal, 89);
+  assert.equal(kpis.totalTaskCount, base.tasks.length);
+  assert.ok(kpis.requiredDailyBurnHours > 0);
+});
+
 
 
 

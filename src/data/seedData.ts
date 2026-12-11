@@ -8,6 +8,7 @@ import type {
   OverhaulProjectState,
   OverhaulTask,
   SupervisorProfile,
+  WorkPermitCategory,
 } from '../types/overhaul';
 import { ATTACHED_EXCEL_DATA_SHEET, SEED_COORDINATION_STAGES } from './realDataSheet';
 
@@ -883,11 +884,60 @@ export const SEED_SUPERVISORS: SupervisorProfile[] = [
   },
 ];
 
+export const SEED_PERMIT_CATEGORIES: WorkPermitCategory[] = [
+  {
+    id: 'PTW-HOT',
+    typeName: 'پرمیت کار گرم (Hot Work)',
+    nature: 'جوشکاری، برشکاری، سنگ‌زنی و کار با حرارت',
+    activeCount: 18,
+    issuedToday: 22,
+    closedCount: 4,
+    notes: 'الزام استقرار کپسول اطفاء حریق و فایر واچ در کوره و MHU',
+  },
+  {
+    id: 'PTW-COLD',
+    typeName: 'پرمیت کار سرد (Cold Work)',
+    nature: 'تعمیرات مکانیکی، باز و بست فلنج، تعویض قطعات و سرویس عمومی',
+    activeCount: 34,
+    issuedToday: 41,
+    closedCount: 7,
+    notes: 'بیشترین حجم مجوزهای صادرشده در نواحی Core و MHU',
+  },
+  {
+    id: 'PTW-CONF',
+    typeName: 'پرمیت فضای بسته (Confined Space)',
+    nature: 'ورود به کوره احیا، اسکرابر، درام و تانک‌های پروسسی',
+    activeCount: 7,
+    issuedToday: 9,
+    closedCount: 2,
+    notes: 'گازسنجی مستمر O2 / CO / H2S و ثبت برگه ورود/خروج نفرات',
+  },
+  {
+    id: 'PTW-HGT',
+    typeName: 'پرمیت کار در ارتفاع و لیفتینگ (Height / Crane)',
+    nature: 'نصب داربست، کار در ترازهای بالای کوره و عملیات جرثقیل سنگین',
+    activeCount: 11,
+    issuedToday: 13,
+    closedCount: 2,
+    notes: 'توقف خودکار در صورت افزایش سرعت باد بالای حد مجاز سایت',
+  },
+  {
+    id: 'PTW-LOTO',
+    typeName: 'پرمیت ایزولاسیون انرژی و برق (LOTO)',
+    nature: 'قطع، قفل‌گذاری و برچسب‌گذاری تابلوهای برق ۶.۶kV و خطوط گاز',
+    activeCount: 9,
+    issuedToday: 11,
+    closedCount: 2,
+    notes: 'تایید مشترک بهره‌برداری، برق و HSE پیش از شروع کار',
+  },
+];
+
 export function createInitialProjectState(): OverhaulProjectState {
   return {
     projectName: 'اورهال زمستان ۱۴۰۵ واحد احیای مستقیم (PERED)',
     plantUnit: 'واحد احیای مستقیم — مجتمع فولاد غدیر نی‌ریز (NGHSCO)',
     overhaulCycle: 'دوره تعمیرات اساسی زمستان ۱۴۰۵ (۱۸ روزه)',
+    chartStartDateJalali: '1405/10/01',
     startDateJalali: '1405/10/01',
     overhaulManager: 'مهندس محمدمهدی شریعتی (مدیر تعمیرات اساسی)',
     planningLead: 'مهندس بهنام کاظمی (رئیس برنامه‌ریزی و کنترل پروژه)',
@@ -897,6 +947,7 @@ export function createInitialProjectState(): OverhaulProjectState {
     lastMspSyncAt: '1405/10/02 — ساعت ۰۷:۳۰',
     mspFileName: 'Overhaul_1405-_Daily_Report.xlsx + Overhaul_1405_09_10.1.mpp',
     supervisors: SEED_SUPERVISORS.map((s) => ({ ...s })),
+    permitCategories: SEED_PERMIT_CATEGORIES.map((p) => ({ ...p })),
     dataSheetRows: ATTACHED_EXCEL_DATA_SHEET.map((r) => ({ ...r })),
     coordinationStages: SEED_COORDINATION_STAGES.map((s) => ({ ...s })),
     tasks: SEED_TASKS.map((t) => ({ ...t, overriddenFields: [...t.overriddenFields] })),
@@ -909,6 +960,6 @@ export function createInitialProjectState(): OverhaulProjectState {
     achievements: SEED_ACHIEVEMENTS.map((a) => ({ ...a })),
     directives: SEED_DIRECTIVES.map((d) => ({ ...d })),
     executiveSummaryNote:
-      'در پایان روز دهم اورهال واحد احیای مستقیم (PERED)، پیشرفت واقعی وزنی کل به ۶۶.۰٪ در برابر برنامه مبنا (۶۹.۹٪) رسیده که دارای انحراف ۳.۹−٪ و شاخص عملکرد زمانی SPI = 0.94 است. عمده تاخیر در جبهه بحرانی وال‌اسکیل داخل کوره، نسوزکاری بستل و اسکرابر تاپ‌گس متمرکز است. با اجرای برنامه جبرانی شیفت شب و تقویت اکیپ نسوز، اتمام اورهال در روز ۱۸.۵ (حدود ۰.۵ روز تاخیر) پیش‌بینی می‌شود. ضمناً ۱۵۱ روز متوالی بدون حادثه ناتوان‌کننده (LTI) ثبت شده است.',
+      'در پایان روز دهم اورهال واحد احیای مستقیم (PERED)، پیشرفت واقعی وزنی کل به ۶۶.۰٪ در برابر برنامه مبنا (۶۹.۹٪) رسیده که دارای انحراف ۳.۹−٪ و شاخص عملکرد زمانی SPI = 0.94 است. عمده تاخیر در جبهه بحرانی وال‌اسکیل داخل کوره، نسوزکاری بستل و اسکرابر تاپ‌گس متمرکز است. هم‌زمان ۷۹ پرمیت فعال کار (گرم، سرد، فضای بسته، ارتفاع و ایزولاسیون LOTO) تحت پایش کامل ایمنی HSE و بهره‌برداری در حال اجراست.',
   };
 }

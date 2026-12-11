@@ -4,7 +4,7 @@ import type {
   ParetoItem,
   SCurvePoint,
 } from './analytics';
-import { DISCIPLINE_LABELS } from './format';
+import { DISCIPLINE_LABELS, formatShortJalaliTick } from './format';
 
 export interface ExcelDashboardChartImages {
   sCurveBase64: string;
@@ -69,7 +69,7 @@ function renderSCurvePng(sCurve: SCurvePoint[]): string {
     ctx,
     W,
     'منحنی پیشرفت تجمعی (S-Curve) و نرخ پیشرفت روزانه',
-    'Baseline Plan · Actual Progress · Forecast (EAC) · Daily Burn'
+    'Baseline Plan · Actual Progress · Completion Path · Daily Burn'
   );
 
   const padL = 42;
@@ -88,7 +88,7 @@ function renderSCurvePng(sCurve: SCurvePoint[]): string {
   const legends = [
     { label: 'برنامه مبنا', color: '#475569' },
     { label: 'واقعی', color: '#059669' },
-    { label: 'پیش‌بینی EAC', color: '#DC2626' },
+    { label: 'مسیر تکمیل', color: '#DC2626' },
     { label: 'عملکرد روزانه', color: '#93C5FD' },
   ];
   let lx = W - 14;
@@ -172,13 +172,13 @@ function renderSCurvePng(sCurve: SCurvePoint[]): string {
     }
   });
 
-  // X-axis day ticks
+  // X-axis Jalali date ticks
   ctx.fillStyle = '#475569';
-  ctx.font = '9.5px Tahoma, sans-serif';
+  ctx.font = '9px Tahoma, sans-serif';
   ctx.textAlign = 'center';
   sCurve.forEach((p, i) => {
     if (count <= 12 || i % 2 === 0 || i === count - 1) {
-      ctx.fillText(`D${p.day}`, xOf(i), H - 14);
+      ctx.fillText(formatShortJalaliTick(p.dateJalali, p.day), xOf(i), H - 14);
     }
   });
 

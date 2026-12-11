@@ -17,6 +17,7 @@ import {
   DISCIPLINE_LABELS,
   formatNumberFa,
   formatPercentFa,
+  formatShortJalaliTick,
   toPersianDigits,
 } from '../utils/format';
 
@@ -130,7 +131,12 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
               <XAxis
                 dataKey="day"
                 tick={{ fill: axisColor, fontSize: 11 }}
-                tickFormatter={(d) => `روز ${toPersianDigits(d)}`}
+                tickFormatter={(d) =>
+                  formatShortJalaliTick(
+                    stackedChartData.find((p) => p.day === Number(d))?.dateJalali,
+                    Number(d)
+                  )
+                }
               />
               <YAxis tick={{ fill: axisColor, fontSize: 11 }} tickFormatter={(v) => formatNumberFa(v)} />
               <Tooltip
@@ -142,7 +148,10 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                   direction: 'rtl',
                   textAlign: 'right',
                 }}
-                labelFormatter={(d) => `روز ${toPersianDigits(String(d ?? ''))}`}
+                labelFormatter={(d) => {
+                  const pt = stackedChartData.find((p) => p.day === Number(d));
+                  return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(d ?? ''))})`;
+                }}
                 formatter={(v: unknown, name?: string | number) => [
                   `${formatNumberFa(Number(v))} نفر`,
                   String(name ?? ''),
@@ -182,7 +191,12 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
               <XAxis
                 dataKey="day"
                 tick={{ fill: axisColor, fontSize: 11 }}
-                tickFormatter={(d) => `روز ${toPersianDigits(d)}`}
+                tickFormatter={(d) =>
+                  formatShortJalaliTick(
+                    productivity.find((p) => p.day === Number(d))?.dateJalali,
+                    Number(d)
+                  )
+                }
               />
               <YAxis
                 yAxisId="hours"
@@ -205,7 +219,10 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                   fontSize: '12px',
                   direction: 'rtl',
                 }}
-                labelFormatter={(d) => `روز ${toPersianDigits(String(d ?? ''))}`}
+                labelFormatter={(d) => {
+                  const pt = productivity.find((p) => p.day === Number(d));
+                  return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(d ?? ''))})`;
+                }}
               />
               <Legend wrapperStyle={{ fontSize: '12px' }} />
               <ReferenceLine

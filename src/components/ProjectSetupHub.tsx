@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -26,6 +26,7 @@ interface ProjectSetupHubProps {
   onUpdateProjectMeta: (patch: Partial<OverhaulProjectState>) => void;
   onUpdateSupervisors: (supervisors: SupervisorProfile[]) => void;
   onUpdateDailyProgress: (rows: DailyProgressRecord[]) => void;
+  onApplyDualStartDates?: (chartStartJalali: string, baselineStartJalali: string) => void;
   onApplyImportedWorkbook: (nextState: OverhaulProjectState) => void;
   onOpenFreshBaselineModal: () => void;
   onNotify: (msg: string) => void;
@@ -45,6 +46,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
   onUpdateProjectMeta,
   onUpdateSupervisors,
   onUpdateDailyProgress,
+  onApplyDualStartDates,
   onApplyImportedWorkbook,
   onOpenFreshBaselineModal,
   onNotify,
@@ -59,6 +61,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
     projectName: state.projectName,
     plantUnit: state.plantUnit,
     overhaulCycle: state.overhaulCycle,
+    chartStartDateJalali: state.chartStartDateJalali ?? state.startDateJalali,
     startDateJalali: state.startDateJalali,
     totalDurationDays: state.totalDurationDays,
     currentReportDay: state.currentReportDay,
@@ -67,6 +70,34 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
     hseLead: state.hseLead,
     executiveSummaryNote: state.executiveSummaryNote,
   });
+
+  useEffect(() => {
+    setMetaDraft({
+      projectName: state.projectName,
+      plantUnit: state.plantUnit,
+      overhaulCycle: state.overhaulCycle,
+      chartStartDateJalali: state.chartStartDateJalali ?? state.startDateJalali,
+      startDateJalali: state.startDateJalali,
+      totalDurationDays: state.totalDurationDays,
+      currentReportDay: state.currentReportDay,
+      overhaulManager: state.overhaulManager,
+      planningLead: state.planningLead,
+      hseLead: state.hseLead,
+      executiveSummaryNote: state.executiveSummaryNote,
+    });
+  }, [
+    state.projectName,
+    state.plantUnit,
+    state.overhaulCycle,
+    state.chartStartDateJalali,
+    state.startDateJalali,
+    state.totalDurationDays,
+    state.currentReportDay,
+    state.overhaulManager,
+    state.planningLead,
+    state.hseLead,
+    state.executiveSummaryNote,
+  ]);
 
   // New supervisor inline form
   const [newSup, setNewSup] = useState<Omit<SupervisorProfile, 'id'>>({
@@ -335,23 +366,27 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
 
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                عنوان دوره اورهال
+                شروع نمودارها / شروع زودتر (شمسی)
               </label>
               <input
                 type="text"
-                value={metaDraft.overhaulCycle}
-                onChange={(e) => setMetaDraft((d) => ({ ...d, overhaulCycle: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs"
+                value={metaDraft.chartStartDateJalali}
+                onChange={(e) =>
+                  setMetaDraft((d) => ({ ...d, chartStartDateJalali: e.target.value }))
+                }
+                placeholder="1405/09/18"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs tabular-nums"
               />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                تاریخ شروع (شمسی)
+                شروع رسمی برنامه مبنا (Baseline)
               </label>
               <input
                 type="text"
                 value={metaDraft.startDateJalali}
                 onChange={(e) => setMetaDraft((d) => ({ ...d, startDateJalali: e.target.value }))}
+                placeholder="1405/09/20"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs tabular-nums"
               />
             </div>
@@ -434,6 +469,23 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs leading-6"
             />
           </div>
+
+          {onApplyDualStartDates && (
+            <div className="rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/20 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-slate-700 dark:text-slate-300">
+                در صورت شروع زودتر اجرا نسبت به Baseline (مثلاً ۱۸ آذر پیش از ۲۰ آذر)، این دکمه روزهای پیش‌شروع را با برنامه مبنای ۰٪ به ابتدای تمام نمودارها و جدول اضافه می‌کند.
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyDualStartDates(metaDraft.chartStartDateJalali, metaDraft.startDateJalali)
+                }
+                className="px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                اعمال بازه پیش‌شروع بر نمودارها و جدول
+              </button>
+            </div>
+          )}
         </form>
       </section>
 
@@ -654,14 +706,14 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
         </div>
       </section>
 
-      {/* Row 4: Manual Editor for Daily S-Curve, Weather & HSE Safety Logs */}
+      {/* Row 4: Manual Editor for Daily S-Curve & Weather Logs */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            ویرایشگر دستی تقویم روزانه پیشرفت، شرایط جوی و شاخص‌های ایمنی (HSE)
+            ویرایشگر دستی تقویم روزانه پیشرفت و شرایط جوی
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            اصلاح مستقیم درصد مبنا/واقعی روزانه، وضعیت آب‌وهوا، سرعت باد و روزهای ایمن بدون حادثه
+            اصلاح مستقیم درصد مبنا/واقعی/اصلاحی روزانه، نفر-ساعت، وضعیت آب‌وهوا و سرعت باد
           </p>
         </div>
         <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 max-h-[340px]">
@@ -676,7 +728,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 <th className="py-2 px-2">ساعت واقعی</th>
                 <th className="py-2 px-2">وضعیت جوی</th>
                 <th className="py-2 px-2">باد (km/h)</th>
-                <th className="py-2 px-2">روزهای ایمن</th>
+                <th className="py-2 px-2">برنامه اصلاحی (%)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -762,9 +814,10 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                   <td className="p-1.5">
                     <input
                       type="number"
-                      value={d.safeDaysStreak}
+                      step="0.1"
+                      value={d.revisedCumPct}
                       onChange={(e) =>
-                        handlePatchDailyRow(d.day, { safeDaysStreak: Number(e.target.value) || 0 })
+                        handlePatchDailyRow(d.day, { revisedCumPct: Number(e.target.value) || 0 })
                       }
                       className="w-16 text-center rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30 px-1 py-0.5 font-semibold"
                     />

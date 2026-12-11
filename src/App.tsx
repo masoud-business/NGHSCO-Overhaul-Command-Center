@@ -36,6 +36,7 @@ import type {
   PlantArea,
   SupervisorProfile,
   UserPreferences,
+  WorkPermitCategory,
 } from './types/overhaul';
 import {
   computeAreaBreakdown,
@@ -46,6 +47,7 @@ import {
   computeParetoAnalysis,
   computeSCurveSeries,
 } from './utils/analytics';
+import { applyDualStartDatesToState } from './utils/baselineBuilder';
 import { generateThreeLayerExcelDashboard } from './utils/excelExport';
 import {
   AREA_LIST,
@@ -61,6 +63,8 @@ import {
   saveUserPreferences,
 } from './utils/preferences';
 import { deduplicateTasks, loadProjectState, saveProjectState } from './utils/storage';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
 import { AnalyticsChartsGallery } from './components/AnalyticsChartsGallery';
 import { MatrixAnalytics } from './components/MatrixAnalytics';
@@ -216,6 +220,21 @@ export default function App() {
 
   const handleUpdateCoordinationStages = (stages: CoordinationStage[]) => {
     setProjectState((prev) => ({ ...prev, coordinationStages: stages }));
+  };
+
+  const handleUpdatePermitCategories = (permitCategories: WorkPermitCategory[]) => {
+    setProjectState((prev) => ({ ...prev, permitCategories }));
+  };
+
+  const handleApplyDualStartDates = (chartStartJalali: string, baselineStartJalali: string) => {
+    setProjectState((prev) => {
+      const next = applyDualStartDatesToState(prev, chartStartJalali, baselineStartJalali);
+      setFilters((f) => ({ ...f, reportDay: next.currentReportDay }));
+      return next;
+    });
+    showNotice(
+      `بازه نمودارها از ${toPersianDigits(chartStartJalali)} و شروع رسمی Baseline از ${toPersianDigits(baselineStartJalali)} با موفقیت اعمال شد.`
+    );
   };
 
   const handleUpdateTask = (
@@ -555,6 +574,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton onNotify={showNotice} />
             <button
               type="button"
               onClick={() => openSettingsModal('display')}
@@ -717,6 +737,7 @@ export default function App() {
               onNavigateCritical={() => setActiveTab('critical')}
               onNavigateDataSheet={() => setActiveTab('datasheet')}
               onNavigateCoordination={() => setActiveTab('coordination')}
+              onNavigatePermits={() => setActiveTab('coordination')}
             />
           )}
 
@@ -761,7 +782,9 @@ export default function App() {
           {activeTab === 'coordination' && (
             <CoordinationFlowchart
               stages={projectState.coordinationStages}
+              permitCategories={projectState.permitCategories}
               onChangeStages={handleUpdateCoordinationStages}
+              onChangePermits={handleUpdatePermitCategories}
             />
           )}
 
@@ -771,6 +794,7 @@ export default function App() {
               onUpdateProjectMeta={handleUpdateProjectMeta}
               onUpdateSupervisors={handleUpdateSupervisors}
               onUpdateDailyProgress={handleUpdateDailyProgress}
+              onApplyDualStartDates={handleApplyDualStartDates}
               onApplyImportedWorkbook={handleApplyImportedWorkbook}
               onOpenFreshBaselineModal={() => openMspModal('fresh_baseline')}
               onNotify={showNotice}
@@ -881,6 +905,8 @@ export default function App() {
         onChange={setPreferences}
         onClose={() => setIsSettingsOpen(false)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

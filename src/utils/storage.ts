@@ -38,6 +38,11 @@ export function loadProjectState(): OverhaulProjectState {
         Array.isArray(parsed.supervisors) && parsed.supervisors.length > 0
           ? parsed.supervisors
           : base.supervisors,
+      permitCategories:
+        Array.isArray(parsed.permitCategories) && parsed.permitCategories.length > 0
+          ? parsed.permitCategories
+          : base.permitCategories,
+      chartStartDateJalali: parsed.chartStartDateJalali || parsed.startDateJalali || base.chartStartDateJalali,
       dataSheetRows:
         Array.isArray(parsed.dataSheetRows) && parsed.dataSheetRows.length > 0
           ? parsed.dataSheetRows
@@ -108,6 +113,11 @@ export function parseProjectBackupJson(jsonText: string): OverhaulProjectState {
       Array.isArray(candidate.supervisors) && candidate.supervisors.length > 0
         ? candidate.supervisors
         : base.supervisors,
+    permitCategories:
+      Array.isArray(candidate.permitCategories) && candidate.permitCategories.length > 0
+        ? candidate.permitCategories
+        : base.permitCategories,
+    chartStartDateJalali: candidate.chartStartDateJalali || candidate.startDateJalali || base.chartStartDateJalali,
     dataSheetRows:
       Array.isArray(candidate.dataSheetRows) && candidate.dataSheetRows.length > 0
         ? candidate.dataSheetRows

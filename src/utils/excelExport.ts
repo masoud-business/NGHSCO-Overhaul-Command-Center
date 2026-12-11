@@ -236,12 +236,13 @@ export async function generateThreeLayerExcelDashboard(
     'دمای حداقل (°C)',
     'دمای حداکثر (°C)',
     'حادثه / شبه‌حادثه',
-    'روزهای بدون حادثه',
+    'پرمیت‌های فعال',
   ];
   const dailyHRow = wsDaily.getRow(2);
   dailyHeaders.forEach((h, i) => (dailyHRow.getCell(i + 1).value = h));
   styleHeaderRow(dailyHRow, dailyHeaders.length);
 
+  const activePermitsSum = (state.permitCategories ?? []).reduce((a, p) => a + (p.activeCount || 0), 0);
   state.dailyProgress.forEach((d, idx) => {
     const r = 3 + idx;
     const row = wsDaily.getRow(r);
@@ -256,7 +257,7 @@ export async function generateThreeLayerExcelDashboard(
     row.getCell(9).value = d.tempMin;
     row.getCell(10).value = d.tempMax;
     row.getCell(11).value = d.incidents + d.nearMisses;
-    row.getCell(12).value = d.safeDaysStreak;
+    row.getCell(12).value = activePermitsSum;
 
     row.height = 20;
     for (let c = 1; c <= 12; c++) {
@@ -608,10 +609,10 @@ export async function generateThreeLayerExcelDashboard(
       note: 'SPI >= 0.96 مطلوب',
     },
     {
-      label: 'پیش‌بینی زمان اتمام (EAC - روز)',
-      formula: `IFERROR(${state.currentReportDay}+((${state.totalDurationDays}-${state.currentReportDay})/MAX(0.5,B10)), ${state.totalDurationDays})`,
-      numFmt: '0.0',
-      note: `از کل ${state.totalDurationDays} روز برنامه`,
+      label: 'نیاز مصرف روزانه تا پایان (ساعت/روز)',
+      formula: `IFERROR(B6/${Math.max(1, state.totalDurationDays - state.currentReportDay)}, B6)`,
+      numFmt: '#,##0',
+      note: `تراز حجم باقیمانده در ${Math.max(0, state.totalDurationDays - state.currentReportDay)} روز باقی‌مانده`,
     },
     {
       label: 'حاضرین سایت روز گزارش (نفر)',
@@ -769,7 +770,7 @@ export async function generateThreeLayerExcelDashboard(
     { cols: 'C3:D3', valCols: 'C4:D4', title: 'برنامه مبنا کل', formula: 'موتور_محاسباتی!B7', fmt: '0.0%', fill: fillSoftGray },
     { cols: 'E3:F3', valCols: 'E4:F4', title: 'انحراف برنامه (SV)', formula: 'موتور_محاسباتی!B9', fmt: '+0.0%;-0.0%;0.0%', fill: kpis.variancePct >= -2 ? fillGood : kpis.variancePct >= -6 ? fillWarn : fillBad },
     { cols: 'G3:H3', valCols: 'G4:H4', title: 'شاخص عملکرد زمانی (SPI)', formula: 'موتور_محاسباتی!B10', fmt: '0.00', fill: kpis.spi >= 0.96 ? fillGood : kpis.spi >= 0.88 ? fillWarn : fillBad },
-    { cols: 'I3:J3', valCols: 'I4:J4', title: 'پیش‌بینی اتمام (EAC روز)', formula: 'موتور_محاسباتی!B11', fmt: '0.0', fill: kpis.forecastDelayDays <= 0.5 ? fillGood : fillWarn },
+    { cols: 'I3:J3', valCols: 'I4:J4', title: 'نیاز مصرف روزانه (ساعت/روز)', formula: 'موتور_محاسباتی!B11', fmt: '#,##0', fill: fillSoftGray },
     { cols: 'K3:L3', valCols: 'K4:L4', title: 'حاضرین سایت امروز (نفر)', formula: 'موتور_محاسباتی!B12', fmt: '#,##0', fill: fillSoftGray },
   ];
 

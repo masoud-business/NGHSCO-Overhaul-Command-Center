@@ -38,6 +38,7 @@ import {
   STATUS_LABELS,
   formatNumberFa,
   formatPercentFa,
+  formatShortJalaliTick,
   formatSignedHours,
   formatSignedPercentFa,
   getSpiThreshold,
@@ -55,6 +56,7 @@ interface ExecutiveOverviewProps {
   onNavigateCritical: () => void;
   onNavigateDataSheet?: () => void;
   onNavigateCoordination?: () => void;
+  onNavigatePermits?: () => void;
 }
 
 export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
@@ -67,6 +69,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   onNavigateCritical,
   onNavigateDataSheet,
   onNavigateCoordination,
+  onNavigatePermits,
 }) => {
   const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
   const dsSnap = useMemo(
@@ -175,31 +178,30 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             </div>
           </div>
 
-          {/* KPI 3: Forecast Finish / EAC */}
+          {/* KPI 3: Workload Balance & Work Packages Status */}
           <div
             className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(
-              kpis.forecastDelayDays <= 0.4 ? 'good' : kpis.forecastDelayDays <= 1.5 ? 'warn' : 'critical'
+              kpis.delayedTaskCount <= 3 ? 'good' : kpis.delayedTaskCount <= 8 ? 'warn' : 'critical'
             )}`}
           >
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">پیش‌بینی زمان اتمام (Forecast / EAC)</span>
+              <span className="font-medium">تراز اجرایی، حجم باقیمانده و بسته‌های کاری</span>
               <CalendarClock className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
-              <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
-                روز {formatNumberFa(kpis.forecastFinishDay, 1)}
+              <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                {formatNumberFa(kpis.completedTaskCount)}{' '}
+                <span className="text-sm font-medium text-slate-500">
+                  از {formatNumberFa(kpis.totalTaskCount)} بسته
+                </span>
               </div>
               <div className="text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                {kpis.forecastDelayDays > 0.05
-                  ? `+${formatNumberFa(kpis.forecastDelayDays, 1)} روز تاخیر`
-                  : kpis.forecastDelayDays < -0.05
-                  ? `${formatNumberFa(Math.abs(kpis.forecastDelayDays), 1)} روز تعجیل`
-                  : `مطابق برنامه ${formatNumberFa(state.totalDurationDays)} روزه`}
+                باقیمانده: {formatNumberFa(kpis.remainingHours)} ساعت
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-              <span>نرخ پیشرفت واقعی (Burn Rate): {formatNumberFa(kpis.burnRatePctPerDay, 2)}٪ / روز</span>
-              <span>مبنا: {formatNumberFa(state.totalDurationDays)} روز</span>
+              <span>نیاز روزانه تا پایان: {formatNumberFa(kpis.requiredDailyBurnHours)} نفر-ساعت</span>
+              <span>مسیر بحرانی: {formatNumberFa(kpis.criticalTaskCount)} فعالیت</span>
             </div>
           </div>
 
@@ -254,22 +256,41 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             </div>
           </div>
 
-          {/* KPI 6: HSE Safety & Weather */}
+          {/* KPI 6: HSE Work Permits & Site Weather */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">ایمنی HSE و شرایط جوی سایت نی‌ریز</span>
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span className="font-medium truncate">ایمنی HSE (پرمیت‌های کار) و شرایط جوی سایت نی‌ریز</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {onNavigatePermits && (
+                  <button
+                    type="button"
+                    onClick={onNavigatePermits}
+                    className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    ویرایش پرمیت‌ها
+                  </button>
+                )}
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              </div>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
               <div className="text-3xl font-extrabold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
-                {formatNumberFa(kpis.safeDaysStreak)}{' '}
-                <span className="text-sm font-medium text-slate-600 dark:text-slate-400">روز بدون حادثه</span>
+                {formatNumberFa(kpis.activePermitsTotal)}{' '}
+                <span className="text-sm font-medium text-slate-600 dark:text-slate-400">پرمیت فعال کار</span>
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                حادثه: {formatNumberFa(kpis.totalIncidents)} · شبه‌حادثه: {formatNumberFa(kpis.totalNearMisses)}
+                صادره امروز: {formatNumberFa(kpis.issuedTodayPermitsTotal)} · بسته‌شده: {formatNumberFa(kpis.closedPermitsTotal)}
               </div>
             </div>
-            <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+            {(state.permitCategories?.length ?? 0) > 0 && (
+              <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                {state.permitCategories
+                  .slice(0, 4)
+                  .map((p) => `${p.typeName.replace('پرمیت ', '')}: ${formatNumberFa(p.activeCount)}`)
+                  .join(' · ')}
+              </div>
+            )}
+            <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5">
                 <CloudSun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 {kpis.weatherCondition}
@@ -605,7 +626,12 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               <XAxis
                 dataKey="day"
                 tick={{ fill: axisColor, fontSize: 11 }}
-                tickFormatter={(d) => `روز ${toPersianDigits(d)}`}
+                tickFormatter={(d) =>
+                  formatShortJalaliTick(
+                    sCurve.find((p) => p.day === Number(d))?.dateJalali,
+                    Number(d)
+                  )
+                }
               />
               <YAxis
                 yAxisId="cum"
@@ -635,7 +661,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 }}
                 labelFormatter={(label) => {
                   const pt = sCurve.find((p) => p.day === Number(label));
-                  return `روز ${toPersianDigits(String(label ?? ''))} (${toPersianDigits(pt?.dateJalali ?? '')})`;
+                  return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(label ?? ''))})`;
                 }}
                 formatter={(value: unknown, name?: string | number) => {
                   const labelName = String(name ?? '');
@@ -647,19 +673,25 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 }}
               />
               <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
-              <ReferenceLine
-                yAxisId="cum"
-                x={Math.min(filters.reportDay, state.currentReportDay)}
-                stroke="#0284C7"
-                strokeDasharray="4 4"
-                label={{
-                  value: `روز گزارش (${toPersianDigits(Math.min(filters.reportDay, state.currentReportDay))})`,
-                  fill: '#0284C7',
-                  fontSize: 11,
-                  position: 'top',
-                  offset: 8,
-                }}
-              />
+              {(() => {
+                const cutoffDay = Math.min(filters.reportDay, state.currentReportDay);
+                const cutoffDate = sCurve.find((p) => p.day === cutoffDay)?.dateJalali;
+                return (
+                  <ReferenceLine
+                    yAxisId="cum"
+                    x={cutoffDay}
+                    stroke="#0284C7"
+                    strokeDasharray="4 4"
+                    label={{
+                      value: `تاریخ گزارش (${formatShortJalaliTick(cutoffDate, cutoffDay)})`,
+                      fill: '#0284C7',
+                      fontSize: 11,
+                      position: 'top',
+                      offset: 8,
+                    }}
+                  />
+                );
+              })()}
               <Bar
                 yAxisId="daily"
                 dataKey={chartUnit === 'pct' ? 'dailyActualPct' : 'dailyActualHours'}

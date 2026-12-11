@@ -492,8 +492,42 @@ async function createServer() {
     }
   });
 
+  // Self-contained single-file portable offline desktop bundle (zero IT installation required)
+  app.get('/api/portable-app', async (_req, res) => {
+    try {
+      const portableHtml = path.resolve(__dirname, 'dist-portable', 'index.html');
+      if (!fs.existsSync(portableHtml)) {
+        const { build } = await import('vite');
+        await build({
+          configFile: path.resolve(__dirname, 'vite.config.portable.ts'),
+          logLevel: 'silent',
+        });
+      }
+      if (!fs.existsSync(portableHtml)) {
+        res.status(503).json({
+          error: 'نسخه پرتابل آفلاین هنوز ساخته نشده است. لطفاً پس از اجرای npm run build دوباره تلاش کنید.',
+        });
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="NGHSCO-Overhaul-Command-Center-Offline.html"'
+      );
+      res.sendFile(portableHtml);
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `خطا در آماده‌سازی فایل پرتابل آفلاین: ${err.message}`
+            : 'خطا در آماده‌سازی فایل پرتابل آفلاین.',
+      });
+    }
+  });
+
   const httpServer = http.createServer(app);
-  const disableHmr = process.env.DISABLE_HMR === 'true';
+  const enableHmr = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
+  const disableHmr = !enableHmr || Boolean(process.env.APP_URL);
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -501,8 +535,7 @@ async function createServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        hmr: !disableHmr,
-        ws: { server: httpServer },
+        hmr: disableHmr ? false : true,
         watch: disableHmr ? null : undefined,
       },
       appType: 'spa',

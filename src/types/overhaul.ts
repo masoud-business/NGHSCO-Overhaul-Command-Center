@@ -217,10 +217,21 @@ export interface SupervisorProfile {
   notes: string;
 }
 
+export interface WorkPermitCategory {
+  id: string;
+  typeName: string;
+  nature: string;
+  activeCount: number;
+  issuedToday: number;
+  closedCount: number;
+  notes: string;
+}
+
 export interface OverhaulProjectState {
   projectName: string;
   plantUnit: string;
   overhaulCycle: string;
+  chartStartDateJalali?: string;
   startDateJalali: string;
   overhaulManager: string;
   planningLead: string;
@@ -230,6 +241,7 @@ export interface OverhaulProjectState {
   lastMspSyncAt: string;
   mspFileName: string;
   supervisors: SupervisorProfile[];
+  permitCategories: WorkPermitCategory[];
   dataSheetRows: DailyDataSheetRow[];
   coordinationStages: CoordinationStage[];
   tasks: OverhaulTask[];

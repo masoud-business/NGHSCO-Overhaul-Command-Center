@@ -33,6 +33,7 @@ import {
   STATUS_LABELS,
   formatNumberFa,
   formatPercentFa,
+  formatShortJalaliTick,
   formatSignedPercentFa,
   toPersianDigits,
 } from '../utils/format';
@@ -310,17 +311,17 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
           points={toPolyline(sCurve.map((p) => ({ day: p.day, val: p.forecastPct })))}
         />
         {sCurve
-          .filter((p) => p.day % 2 === 1 || p.day === 18)
+          .filter((_, idx) => idx % 2 === 0 || idx === sCurve.length - 1)
           .map((p) => (
             <text
               key={p.day}
               x={xOf(p.day)}
               y={h - 6}
-              fontSize="8"
+              fontSize="7.5"
               fill="#475569"
               textAnchor="middle"
             >
-              D{p.day}
+              {formatShortJalaliTick(p.dateJalali, p.day)}
             </text>
           ))}
       </svg>
@@ -440,9 +441,9 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </div>
             </div>
             <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50">
-              <div className="text-[10px] text-slate-600">پیش‌بینی اتمام (EAC)</div>
-              <div className="text-base font-extrabold text-slate-900 mt-1">
-                روز {formatNumberFa(kpis.forecastFinishDay, 1)}
+              <div className="text-[10px] text-slate-600">تراز بسته‌ها و باقیمانده</div>
+              <div className="text-sm font-extrabold text-slate-900 mt-1">
+                {formatNumberFa(kpis.completedTaskCount)}/{formatNumberFa(kpis.totalTaskCount)} · {formatNumberFa(kpis.remainingHours)}h
               </div>
             </div>
             <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50">
@@ -458,9 +459,9 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </div>
             </div>
             <div className="p-2.5 rounded-lg border border-slate-200 bg-emerald-50">
-              <div className="text-[10px] text-slate-600">ایمنی HSE و هوا</div>
+              <div className="text-[10px] text-slate-600">پرمیت‌های HSE و هوا</div>
               <div className="text-sm font-extrabold text-emerald-800 mt-1">
-                {formatNumberFa(kpis.safeDaysStreak)} روز ایمن · {toPersianDigits(kpis.tempMin)}°/{toPersianDigits(kpis.tempMax)}°
+                {formatNumberFa(kpis.activePermitsTotal)} پرمیت فعال · {toPersianDigits(kpis.tempMin)}°/{toPersianDigits(kpis.tempMax)}°
               </div>
             </div>
           </div>
@@ -547,9 +548,9 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 print-break-avoid">
             <div className="md:col-span-6 p-3 rounded-lg border border-slate-200">
               <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-800 mb-1">
-                <span>منحنی S و پیش‌بینی اتمام (برنامه مبنا / واقعی / پیش‌بینی)</span>
+                <span>منحنی S پیشرفت تجمعی (برنامه مبنا / واقعی / مسیر تکمیل)</span>
                 <span className="text-[9.5px] font-normal text-slate-500">
-                  سبز: واقعی · خاکستری: مبنا · قرمز: پیش‌بینی
+                  سبز: واقعی · خاکستری: مبنا · قرمز: مسیر تکمیل
                 </span>
               </div>
               {renderPrintSCurveSvg()}
