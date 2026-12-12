@@ -63,6 +63,11 @@ import {
   saveUserPreferences,
 } from './utils/preferences';
 import { deduplicateTasks, loadProjectState, saveProjectState } from './utils/storage';
+import {
+  applyWeatherForecastToState,
+  fetchNeyrizWeatherForecast,
+  type NeyrizWeatherPayload,
+} from './utils/weatherForecast';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
@@ -97,7 +102,7 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'executive', group: 'analytics', label: 'اتاق فرمان مدیریتی', shortDesc: 'KPIها، دونات و S-Curve', icon: LayoutDashboard },
   { id: 'charts', group: 'analytics', label: 'گالری چارت‌ها و تحلیل بصری', shortDesc: '۸ نمودار زنده مدیریتی', icon: PieChartIcon },
   { id: 'matrix', group: 'analytics', label: 'ماتریس گرایش و ناحیه', shortDesc: 'رادار، واگرایی و Heatmap', icon: BarChart3 },
-  { id: 'coordination', group: 'analytics', label: 'سامانه هماهنگی اورهال', shortDesc: 'فلوچارت PERED و PTW', icon: Workflow },
+  { id: 'coordination', group: 'analytics', label: 'پرمیت، تحویل و آب‌وهوای سایت', shortDesc: 'هواشناسی نی‌ریز، PTW و MC', icon: Workflow },
   { id: 'setup', group: 'operations', label: 'پایه‌گذاری، ناظران و فایل خام', shortDesc: 'MSP Baseline و متغیرها', icon: FolderCog },
   { id: 'datasheet', group: 'operations', label: 'ثبت و ویرایش شیت Data', shortDesc: '۲۹ ستون اکسل روزانه', icon: Table2 },
   { id: 'critical', group: 'operations', label: 'مسیر بحرانی و MSP', shortDesc: 'ویرایش دستی فعالیت‌ها', icon: GitBranch },
@@ -127,6 +132,8 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherMeta, setWeatherMeta] = useState<NeyrizWeatherPayload | null>(null);
 
   const isDark = preferences.themeMode === 'dark';
 
@@ -419,6 +426,27 @@ export default function App() {
       showNotice('خطا در تولید فایل اکسل.');
     } finally {
       setDownloadingExcel(false);
+    }
+  };
+
+  const handleRefreshWeather = async (customUrl?: string) => {
+    setWeatherLoading(true);
+    try {
+      const startJalali = projectState.chartStartDateJalali || projectState.startDateJalali;
+      const payload = await fetchNeyrizWeatherForecast(
+        startJalali,
+        projectState.totalDurationDays,
+        customUrl
+      );
+      setProjectState((prev) => applyWeatherForecastToState(prev, payload));
+      setWeatherMeta(payload);
+      showNotice(
+        `آب‌وهوا و پیش‌بینی سایت نی‌ریز تا پایان پروژه (${formatNumberFa(payload.days.length)} روز) از ${payload.sourceLabel} به‌روزرسانی شد.`
+      );
+    } catch {
+      showNotice('خطا در دریافت داده‌های آنلاین هواشناسی؛ پیش‌بینی اقلیمی حفظ شد.');
+    } finally {
+      setWeatherLoading(false);
     }
   };
 
@@ -738,6 +766,8 @@ export default function App() {
               onNavigateDataSheet={() => setActiveTab('datasheet')}
               onNavigateCoordination={() => setActiveTab('coordination')}
               onNavigatePermits={() => setActiveTab('coordination')}
+              onRefreshWeather={() => handleRefreshWeather()}
+              weatherLoading={weatherLoading}
             />
           )}
 
@@ -783,6 +813,11 @@ export default function App() {
             <CoordinationFlowchart
               stages={projectState.coordinationStages}
               permitCategories={projectState.permitCategories}
+              dailyProgress={projectState.dailyProgress}
+              currentReportDay={filters.reportDay}
+              weatherMeta={weatherMeta}
+              weatherLoading={weatherLoading}
+              onRefreshWeather={handleRefreshWeather}
               onChangeStages={handleUpdateCoordinationStages}
               onChangePermits={handleUpdatePermitCategories}
             />

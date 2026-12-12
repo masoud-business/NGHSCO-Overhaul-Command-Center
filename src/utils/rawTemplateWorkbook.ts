@@ -409,7 +409,7 @@ export async function downloadMasterRawInputTemplate(
   });
   wsCoord.mergeCells('A1:H1');
   wsCoord.getCell('A1').value =
-    'مراحل فلوچارت سامانه هماهنگی اورهال (توقف، تحویل، PTW، تعمیرات، تست سرد و راه‌اندازی)';
+    'گیت‌های تحویل بین‌واحدی و آمادگی مکانیکال (MC) و مجوزهای PTW (توقف، تحویل، تعمیرات، تست سرد و راه‌اندازی)';
   wsCoord.getCell('A1').font = fontInfo;
   wsCoord.getCell('A1').fill = fillBanner;
   wsCoord.getRow(1).height = 25;
@@ -484,7 +484,18 @@ export async function importMasterRawInputWorkbook(
   zeroOutActuals = false
 ): Promise<MasterTemplateImportResult> {
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
+  const isCsv = file.name.toLowerCase().endsWith('.csv');
+  let wb: XLSX.WorkBook;
+  if (isCsv) {
+    const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    const hasGarbled = utf8Text.includes('\uFFFD');
+    const decodedText = hasGarbled
+      ? new TextDecoder('windows-1256', { fatal: false }).decode(buf)
+      : utf8Text;
+    wb = XLSX.read(decodedText, { type: 'string' });
+  } else {
+    wb = XLSX.read(buf, { type: 'array' });
+  }
 
   let nextState: OverhaulProjectState = { ...currentState };
   let metaFieldsUpdated = 0;
@@ -514,11 +525,20 @@ export async function importMasterRawInputWorkbook(
     nextState.projectName = setStr('projectName', nextState.projectName);
     nextState.plantUnit = setStr('plantUnit', nextState.plantUnit);
     nextState.overhaulCycle = setStr('overhaulCycle', nextState.overhaulCycle);
+    nextState.chartStartDateJalali = setStr(
+      'chartStartDateJalali',
+      nextState.chartStartDateJalali || nextState.startDateJalali
+    );
     nextState.startDateJalali = setStr('startDateJalali', nextState.startDateJalali);
     nextState.overhaulManager = setStr('overhaulManager', nextState.overhaulManager);
     nextState.planningLead = setStr('planningLead', nextState.planningLead);
     nextState.hseLead = setStr('hseLead', nextState.hseLead);
-    nextState.executiveSummaryNote = setStr('executiveSummaryNote', nextState.executiveSummaryNote);
+    const safeVal = (v: string) => (v.includes('???') ? '' : v);
+    const note = safeVal(metaMap.get('executiveSummaryNote') ?? '');
+    if (note) {
+      nextState.executiveSummaryNote = note;
+      metaFieldsUpdated++;
+    }
 
     if (metaMap.has('totalDurationDays')) {
       const d = Math.max(1, Math.min(60, Math.round(parseNumericCell(metaMap.get('totalDurationDays')))));

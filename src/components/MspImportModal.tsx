@@ -30,7 +30,7 @@ import {
 import { formatNumberFa, formatPercentFa } from '../utils/format';
 
 const ATTACHED_BASELINE_XML_PATH =
-  '/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_aeeecbbb.xml';
+  '/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_112df418.xml';
 const ATTACHED_BASELINE_XML_NAME = 'Overhaul_1405_09_18.2BASELINE0.xml';
 
 export type MspWizardMode = 'daily_sync' | 'fresh_baseline';

@@ -36,16 +36,17 @@ interface ManpowerModuleProps {
   ) => void;
 }
 
-const STACK_SERIES = [
-  { id: 'C-METAL', label: 'فلزکاری و مکانیک', color: '#1D4ED8' },
-  { id: 'C-REFR', label: 'نسوزکاری', color: '#D97706' },
-  { id: 'C-COMP', label: 'کمپرسور و دوار', color: '#0284C7' },
-  { id: 'C-SCAF', label: 'داربست‌بندی', color: '#7C3AED' },
-  { id: 'C-VALV', label: 'ولو و شیرآلات', color: '#0D9488' },
-  { id: 'C-ELEC', label: 'سوئیچگیر و برق', color: '#2563EB' },
-  { id: 'C-SPLC', label: 'اسپلایس نوار', color: '#EA580C' },
-  { id: 'C-CRAN', label: 'جرثقیل سنگین', color: '#64748B' },
-  { id: 'I-NGHSCO', label: 'واحدهای سازمانی NGHSCO', color: '#059669' },
+const STACK_PALETTE = [
+  '#1D4ED8',
+  '#D97706',
+  '#0284C7',
+  '#7C3AED',
+  '#0D9488',
+  '#2563EB',
+  '#EA580C',
+  '#059669',
+  '#64748B',
+  '#475569',
 ];
 
 export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
@@ -66,11 +67,44 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
   const tooltipBg = isDark ? '#0F172A' : '#FFFFFF';
   const tooltipBorder = isDark ? '#334155' : '#CBD5E1';
 
-  const stackedChartData = productivity.map((p) => ({
-    day: p.day,
-    dateJalali: p.dateJalali,
-    ...p.byContractor,
+  const baseEntries = activeDayLog?.entries ?? manpowerLogs[0]?.entries ?? [];
+  const sortedByWeight = [...baseEntries].sort(
+    (a, b) => (b.actualHeadcount || b.plannedHeadcount) - (a.actualHeadcount || a.plannedHeadcount)
+  );
+  const topEntries = sortedByWeight.slice(0, 9);
+  const otherIds = new Set(sortedByWeight.slice(9).map((e) => e.contractorId));
+
+  const dynamicSeries = topEntries.map((entry, idx) => ({
+    id: entry.contractorId,
+    label: entry.name,
+    color: STACK_PALETTE[idx % STACK_PALETTE.length],
   }));
+  if (otherIds.size > 0) {
+    dynamicSeries.push({
+      id: '__OTHER_RESOURCES__',
+      label: `سایر واحدها و پیمانکاران (${toPersianDigits(otherIds.size)} گروه)`,
+      color: STACK_PALETTE[9],
+    });
+  }
+
+  const stackedChartData = productivity.map((p) => {
+    const row: Record<string, string | number> = {
+      day: p.day,
+      dateJalali: p.dateJalali,
+    };
+    let otherSum = 0;
+    Object.entries(p.byContractor).forEach(([id, val]) => {
+      if (otherIds.has(id)) {
+        otherSum += Number(val || 0);
+      } else {
+        row[id] = Number(val || 0);
+      }
+    });
+    if (otherIds.size > 0) {
+      row.__OTHER_RESOURCES__ = otherSum;
+    }
+    return row;
+  });
 
   const avgProductivity =
     productivity.length > 0
@@ -80,6 +114,14 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
       : 0;
   const totalLoggedManHours = productivity.reduce((s, p) => s + p.loggedManHours, 0);
   const totalManDays = productivity.reduce((s, p) => s + p.totalHeadcount, 0);
+
+  const activeDaysWithData = productivity.filter((p) => p.totalHeadcount > 0);
+  const lowestProdDay =
+    activeDaysWithData.length > 0
+      ? activeDaysWithData.reduce((min, cur) =>
+          cur.hoursPerPersonDay < min.hoursPerPersonDay ? cur : min
+        )
+      : null;
 
   return (
     <div className="space-y-6">
@@ -104,12 +146,16 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">تشخیص اتلاف وقت یا افت بهره‌وری</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">پایش بهره‌وری / کمترین بازدهی ثبت‌شده</div>
           <div className="text-2xl font-extrabold text-amber-700 dark:text-amber-400 mt-2 tabular-nums">
-            روز {toPersianDigits(8)} ({formatNumberFa(productivity[7]?.hoursPerPersonDay ?? 0, 2)} h/d)
+            {lowestProdDay
+              ? `روز ${toPersianDigits(lowestProdDay.day)} (${formatNumberFa(lowestProdDay.hoursPerPersonDay, 2)} h/d)`
+              : 'آماده ثبت حضور'}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            بیشترین افت بهره‌وری ناشی از توقف لیفتینگ در وزش باد ۴۸ km/h
+            {lowestProdDay
+              ? `ثبت‌شده در تاریخ ${toPersianDigits(lowestProdDay.dateJalali)} — بررسی نیاز به رفع مانع اجرایی`
+              : `${toPersianDigits(baseEntries.length)} واحد/پیمانکار بارگذاری‌شده از فایل MSP XML`}
           </div>
         </div>
       </div>
@@ -121,7 +167,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
             روند حضور روزانه نیروی انسانی به تفکیک پیمانکاران و واحدهای سازمانی (Stacked Bar)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            ترکیب نفرات حاضر در سایت برای ۸ پیمانکار تخصصی (فلزکاری، نسوز، کمپرسور، داربست، ولو، جرثقیل، برق، اسپلایس) و واحدهای سازمانی NGHSCO
+            ترکیب نفرات حاضر در سایت برای {toPersianDigits(baseEntries.length)} گروه و پیمانکار استخراج‌شده از برنامه مبنا (قابل ویرایش در جدول زیر)
           </p>
         </div>
         <div className="h-[340px] w-full" dir="ltr">
@@ -133,7 +179,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                 tick={{ fill: axisColor, fontSize: 11 }}
                 tickFormatter={(d) =>
                   formatShortJalaliTick(
-                    stackedChartData.find((p) => p.day === Number(d))?.dateJalali,
+                    String(stackedChartData.find((p) => p.day === Number(d))?.dateJalali ?? ''),
                     Number(d)
                   )
                 }
@@ -158,7 +204,7 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                 ]}
               />
               <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-              {STACK_SERIES.map((s) => (
+              {dynamicSeries.map((s) => (
                 <Bar
                   key={s.id}
                   dataKey={s.id}

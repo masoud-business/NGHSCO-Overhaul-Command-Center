@@ -512,7 +512,7 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
             <div className="md:col-span-5 p-2.5 rounded-lg border border-slate-200 flex flex-col justify-between">
               <div className="text-[10.5px] font-bold text-slate-800 mb-1.5">
-                فلوچارت سامانه هماهنگی اورهال PERED (تحویل و PTW)
+                گیت‌های تحویل بین‌واحدی PERED (آمادگی MC و PTW)
               </div>
               <div className="grid grid-cols-3 gap-1.5 text-right">
                 {state.coordinationStages.slice(0, 6).map((st) => (

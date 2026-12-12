@@ -23,6 +23,7 @@ import {
   CloudSun,
   FileSpreadsheet,
   GitBranch,
+  RefreshCw,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -57,6 +58,8 @@ interface ExecutiveOverviewProps {
   onNavigateDataSheet?: () => void;
   onNavigateCoordination?: () => void;
   onNavigatePermits?: () => void;
+  onRefreshWeather?: () => void;
+  weatherLoading?: boolean;
 }
 
 export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
@@ -70,6 +73,8 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   onNavigateDataSheet,
   onNavigateCoordination,
   onNavigatePermits,
+  onRefreshWeather,
+  weatherLoading = false,
 }) => {
   const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
   const dsSnap = useMemo(
@@ -259,7 +264,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
           {/* KPI 6: HSE Work Permits & Site Weather */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium truncate">ایمنی HSE (پرمیت‌های کار) و شرایط جوی سایت نی‌ریز</span>
+              <span className="font-medium truncate">ایمنی HSE (پرمیت‌ها) و جوی سایت نی‌ریز</span>
               <div className="flex items-center gap-2 shrink-0">
                 {onNavigatePermits && (
                   <button
@@ -290,14 +295,28 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   .join(' · ')}
               </div>
             )}
-            <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <CloudSun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                {kpis.weatherCondition}
+            <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                <CloudSun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="truncate">{kpis.weatherCondition}</span>
               </span>
-              <span>
-                دما: {toPersianDigits(kpis.tempMin)}° تا {toPersianDigits(kpis.tempMax)}°C · باد {formatNumberFa(kpis.windSpeedKmh)} km/h
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span>
+                  {toPersianDigits(kpis.tempMin)}°..{toPersianDigits(kpis.tempMax)}°C · باد {formatNumberFa(kpis.windSpeedKmh)}
+                </span>
+                {onRefreshWeather && (
+                  <button
+                    type="button"
+                    disabled={weatherLoading}
+                    onClick={onRefreshWeather}
+                    title="به‌روزرسانی آنلاین آب‌وهوا و پیش‌بینی تا پایان پروژه"
+                    className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[10.5px] font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${weatherLoading ? 'animate-spin' : ''}`} />
+                    به‌روزرسانی هوا
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -332,7 +351,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                فلوچارت هماهنگی اورهال
+                مدیریت PTW، تحویل و آب‌وهوا
               </button>
             )}
           </div>

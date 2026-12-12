@@ -1,67 +1,76 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
+  CloudRain,
+  CloudSun,
   Clock,
-  GitBranch,
+  Link2,
   Plus,
+  RefreshCw,
   ShieldCheck,
+  Thermometer,
   Trash2,
+  Wind,
 } from 'lucide-react';
-import type { CoordinationStage, WorkPermitCategory } from '../types/overhaul';
-import { formatNum, formatPct } from '../utils/format';
+import type {
+  CoordinationStage,
+  DailyProgressRecord,
+  WorkPermitCategory,
+} from '../types/overhaul';
+import { formatNum, formatPct, toPersianDigits } from '../utils/format';
+import type { NeyrizWeatherPayload } from '../utils/weatherForecast';
 
 interface CoordinationFlowchartProps {
   stages: CoordinationStage[];
   permitCategories?: WorkPermitCategory[];
+  dailyProgress?: DailyProgressRecord[];
+  currentReportDay?: number;
+  weatherMeta?: Pick<
+    NeyrizWeatherPayload,
+    'fetchedAt' | 'sourceLabel' | 'sourceUrl' | 'liveDaysCount' | 'projectedDaysCount' | 'currentTemp' | 'currentWindKmh' | 'currentCondition'
+  > | null;
+  weatherLoading?: boolean;
+  onRefreshWeather?: (customUrl?: string) => Promise<void> | void;
   onChangeStages: (stages: CoordinationStage[]) => void;
   onChangePermits?: (permits: WorkPermitCategory[]) => void;
 }
 
 const STATUS_META: Record<
   CoordinationStage['status'],
-  { label: string; color: string; dotClass: string; textClass: string }
+  { label: string; dotClass: string; textClass: string }
 > = {
   completed: {
     label: 'تکمیل و تحویل‌شده',
-    color: '#059669',
     dotClass: 'bg-emerald-500',
     textClass: 'text-emerald-700 dark:text-emerald-400',
   },
   active: {
     label: 'در حال اجرا',
-    color: '#2563eb',
     dotClass: 'bg-blue-500',
     textClass: 'text-blue-700 dark:text-blue-400',
   },
   at_risk: {
     label: 'گلوگاه / نیازمند هماهنگی',
-    color: '#e11d48',
     dotClass: 'bg-rose-500',
     textClass: 'text-rose-700 dark:text-rose-400',
   },
   pending: {
     label: 'در انتظار پیش‌نیاز',
-    color: '#64748b',
     dotClass: 'bg-slate-400',
     textClass: 'text-slate-600 dark:text-slate-400',
   },
 };
 
-const LEAD_LABELS: Record<CoordinationStage['leadDiscipline'], string> = {
-  Mechanical: 'مکانیک',
-  Electrical: 'برق',
-  Instrumentation: 'ابزاردقیق',
-  Refractory: 'نسوز',
-  Operations: 'بهره‌برداری',
-  HSE: 'ایمنی / MC',
-};
-
 export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
   stages,
   permitCategories = [],
+  dailyProgress = [],
+  currentReportDay = 1,
+  weatherMeta = null,
+  weatherLoading = false,
+  onRefreshWeather,
   onChangeStages,
   onChangePermits,
 }) => {
@@ -72,6 +81,8 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
   const [selectedId, setSelectedId] = useState<string>(
     sortedStages.find((s) => s.status === 'at_risk')?.id ?? sortedStages[0]?.id ?? ''
   );
+  const [customWeatherUrl, setCustomWeatherUrl] = useState<string>('');
+  const [showUrlBox, setShowUrlBox] = useState<boolean>(false);
 
   const selectedStage =
     sortedStages.find((s) => s.id === selectedId) ?? sortedStages[0] ?? null;
@@ -102,6 +113,13 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
     };
   }, [sortedStages, permitCategories]);
 
+  const todayWeather =
+    dailyProgress.find((d) => d.day === currentReportDay) ?? dailyProgress[0] ?? null;
+  const highWindDaysCount = dailyProgress.filter((d) => d.windSpeedKmh >= 30).length;
+  const rainDaysCount = dailyProgress.filter(
+    (d) => d.weatherCondition.includes('باران') || d.weatherCondition.includes('برف')
+  ).length;
+
   const handlePatchPermit = (id: string, patch: Partial<WorkPermitCategory>) => {
     if (!onChangePermits) return;
     onChangePermits(permitCategories.map((p) => (p.id === id ? { ...p, ...patch } : p)));
@@ -131,10 +149,8 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
       stages.map((s) => {
         if (s.id !== id) return s;
         const next = { ...s, ...patch };
-        if (patch.progressPct !== undefined) {
-          if (patch.progressPct >= 100 && next.status !== 'completed') {
-            next.status = 'completed';
-          }
+        if (patch.progressPct !== undefined && patch.progressPct >= 100 && next.status !== 'completed') {
+          next.status = 'completed';
         }
         return next;
       })
@@ -146,17 +162,17 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
     const newStage: CoordinationStage = {
       id: `STG-${Date.now().toString().slice(-4)}`,
       order: nextOrder,
-      title: 'مرحله هماهنگی جدید واحد احیای مستقیم',
-      shortTitle: `مرحله ${nextOrder}`,
+      title: 'گیت تحویل جدید واحد احیای مستقیم',
+      shortTitle: `گیت ${nextOrder}`,
       leadDiscipline: 'Operations',
       area: 'All',
       progressPct: 0,
       status: 'pending',
       activePermits: 0,
-      handoffFrom: sortedStages[sortedStages.length - 1]?.shortTitle ?? 'مرحله قبل',
+      handoffFrom: sortedStages[sortedStages.length - 1]?.shortTitle ?? 'واحد قبل',
       handoffTo: 'بهره‌برداری',
       coordinator: 'ستاد هماهنگی اورهال',
-      blockerNote: 'در انتظار برنامه‌ریزی دقیق شیفت',
+      blockerNote: 'در انتظار پایش اجرایی شیفت',
     };
     onChangeStages([...stages, newStage]);
     setSelectedId(newStage.id);
@@ -164,15 +180,15 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Coordination KPIs */}
+      {/* Top 4 Operational KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">میانگین آمادگی زنجیره هماهنگی</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">آمادگی گیت‌های تحویل و MC</p>
           <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">
             {formatPct(summary.avgProgress, 0)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {formatNum(summary.completedCount)} از {formatNum(sortedStages.length)} مرحله تکمیل شده
+            {formatNum(summary.completedCount)} از {formatNum(sortedStages.length)} گیت تحویل تکمیل شده
           </p>
         </div>
 
@@ -184,6 +200,21 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             صادره امروز: {formatNum(summary.issuedTodayPermits)} · بسته‌شده: {formatNum(summary.closedPermits)}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">پایش جوی امروز سایت نی‌ریز</p>
+          <p className="mt-1 text-xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+            {todayWeather
+              ? `${toPersianDigits(todayWeather.tempMin)}° تا ${toPersianDigits(todayWeather.tempMax)}°C`
+              : '۱۳°C'}
+            <span className="mr-2 text-xs font-medium text-slate-500">
+              باد {formatNum(todayWeather?.windSpeedKmh ?? 12)} km/h
+            </span>
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+            {todayWeather?.weatherCondition ?? 'صاف تا نیمه‌ابری'} · {formatNum(highWindDaysCount)} روز هشدار باد
           </p>
         </div>
 
@@ -200,146 +231,151 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
             <span className="mr-1.5 text-xs font-medium text-slate-500">گلوگاه فعال</span>
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            جهت جلوگیری از تاخیر در صدور MC
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">وضعیت پیش‌راه‌اندازی (Cold Run)</p>
-          <p className="mt-1 text-lg font-bold text-slate-900 dark:text-slate-50">
-            Utility و MHU آماده
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Core در انتظار بستن اسکرابر و بستل
+            جهت جلوگیری از تاخیر در تحویل به بهره‌برداری
           </p>
         </div>
       </div>
 
-      {/* Interactive Visual Flowchart Card */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+      {/* Live Neyriz Site Weather & End-of-Project Forecast Panel */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <GitBranch className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <CloudSun className="w-4 h-4 text-amber-500 shrink-0" />
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                فلوچارت تعاملی سامانه هماهنگی اورهال PERED (از خاموشی تا راه‌اندازی)
+                پیش‌بینی و پایش جوی سایت فولاد غدیر نی‌ریز تا پایان پروژه (با قابلیت به‌روزرسانی لایو)
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              روی هر مرحله کلیک کنید تا درصد پیشرفت، مجوزهای کار (PTW)، تحویل‌گیرنده و گلوگاه آن را به‌صورت زنده ویرایش کنید.
+              پوشش کامل روزهای اورهال تا {toPersianDigits(dailyProgress[dailyProgress.length - 1]?.dateJalali ?? '1405/10/09')} ({formatNum(dailyProgress.length)} روز) — تشخیص خودکار روزهای بارندگی ({formatNum(rainDaysCount)} روز) و هشدار وزش باد برای پرمیت‌های ارتفاع/جرثقیل.
+              {weatherMeta && (
+                <span className="mr-1.5 font-semibold text-blue-700 dark:text-blue-400">
+                  آخرین منبع: {weatherMeta.sourceLabel} ({weatherMeta.fetchedAt})
+                </span>
+              )}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleAddStage}
-            className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors self-start"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            افزودن مرحله جدید
-          </button>
-        </div>
 
-        {/* Connected Flowchart Strip */}
-        <div className="overflow-x-auto pb-2">
-          <div className="flex items-stretch gap-2 min-w-[960px]">
-            {sortedStages.map((stage, idx) => {
-              const meta = STATUS_META[stage.status];
-              const isSelected = selectedStage?.id === stage.id;
-              const radius = 20;
-              const circ = 2 * Math.PI * radius;
-              const dashOffset = circ * (1 - Math.max(0, Math.min(100, stage.progressPct)) / 100);
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <button
+              type="button"
+              onClick={() => setShowUrlBox((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              تنظیم لینک منبع هواشناسی
+            </button>
 
-              return (
-                <React.Fragment key={stage.id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(stage.id)}
-                    className={`flex-1 min-w-[148px] text-right rounded-xl border p-3.5 transition-all flex flex-col justify-between ${
-                      isSelected
-                        ? 'border-blue-600 dark:border-blue-400 bg-blue-50/40 dark:bg-blue-950/30 ring-2 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 w-full">
-                      <div>
-                        <span className="text-[11px] font-bold text-slate-400 tabular-nums">
-                          مرحله {formatNum(stage.order)}
-                        </span>
-                        <h3 className="mt-0.5 text-xs font-bold text-slate-900 dark:text-slate-50 leading-snug">
-                          {stage.shortTitle}
-                        </h3>
-                      </div>
-
-                      {/* Mini SVG Donut Progress Ring */}
-                      <svg width="48" height="48" viewBox="0 0 48 48" className="shrink-0">
-                        <circle
-                          cx="24"
-                          cy="24"
-                          r={radius}
-                          fill="none"
-                          stroke="currentColor"
-                          className="text-slate-200 dark:text-slate-800"
-                          strokeWidth="4.5"
-                        />
-                        <circle
-                          cx="24"
-                          cy="24"
-                          r={radius}
-                          fill="none"
-                          stroke={meta.color}
-                          strokeWidth="4.5"
-                          strokeDasharray={circ}
-                          strokeDashoffset={dashOffset}
-                          strokeLinecap="round"
-                          transform="rotate(-90 24 24)"
-                        />
-                        <text
-                          x="24"
-                          y="27"
-                          textAnchor="middle"
-                          className="fill-slate-800 dark:fill-slate-100 text-[10px] font-bold tabular-nums"
-                        >
-                          {formatNum(stage.progressPct)}٪
-                        </text>
-                      </svg>
-                    </div>
-
-                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800/80 space-y-1 w-full">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className={`font-semibold flex items-center gap-1 ${meta.textClass}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
-                          {meta.label}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>{LEAD_LABELS[stage.leadDiscipline]}</span>
-                        <span className="tabular-nums font-medium">
-                          PTW: {formatNum(stage.activePermits)}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-
-                  {idx < sortedStages.length - 1 && (
-                    <div className="flex items-center justify-center px-0.5 text-slate-400 dark:text-slate-600 shrink-0">
-                      <ArrowLeft className="w-4 h-4" />
-                    </div>
-                  )}
-                </React.Fragment>
-              );
-            })}
+            {onRefreshWeather && (
+              <button
+                type="button"
+                disabled={weatherLoading}
+                onClick={() => onRefreshWeather(customWeatherUrl.trim() || undefined)}
+                className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
+                {weatherLoading ? 'در حال دریافت پیش‌بینی...' : 'به‌روزرسانی آنلاین آب‌وهوا و پیش‌بینی'}
+              </button>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* Selected Stage Live Editor & Inter-Discipline Handoff Table */}
+        {showUrlBox && (
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+            <label className="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+              لینک API هواشناسی (اختیاری):
+            </label>
+            <input
+              type="url"
+              dir="ltr"
+              placeholder="https://api.open-meteo.com/v1/forecast?latitude=29.1986&longitude=54.3278..."
+              value={customWeatherUrl}
+              onChange={(e) => setCustomWeatherUrl(e.target.value)}
+              className="flex-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+            />
+            {onRefreshWeather && (
+              <button
+                type="button"
+                disabled={weatherLoading}
+                onClick={() => onRefreshWeather(customWeatherUrl.trim() || undefined)}
+                className="rounded-md bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 font-semibold cursor-pointer"
+              >
+                اعمال و دریافت
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Daily Weather Strip through Project End */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2.5">
+          {dailyProgress.map((dayRec) => {
+            const isToday = dayRec.day === currentReportDay;
+            const highWind = dayRec.windSpeedKmh >= 30;
+            const hasRain =
+              dayRec.weatherCondition.includes('باران') || dayRec.weatherCondition.includes('برف');
+            return (
+              <div
+                key={dayRec.day}
+                className={`rounded-lg border p-2.5 text-xs transition-colors ${
+                  isToday
+                    ? 'border-blue-600 dark:border-blue-400 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-500/30'
+                    : highWind || hasRain
+                    ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    روز {formatNum(dayRec.day)}
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {toPersianDigits(dayRec.dateJalali.slice(5))}
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Thermometer className="w-3 h-3 text-rose-500 shrink-0" />
+                    {toPersianDigits(dayRec.tempMin)}°..{toPersianDigits(dayRec.tempMax)}°
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-0.5 ${
+                      highWind ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Wind className="w-3 h-3 shrink-0" />
+                    {formatNum(dayRec.windSpeedKmh)}
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex items-center gap-1 text-[10.5px] text-slate-600 dark:text-slate-300 truncate" title={dayRec.weatherCondition}>
+                  {hasRain ? (
+                    <CloudRain className="w-3 h-3 text-sky-600 shrink-0" />
+                  ) : (
+                    <CloudSun className="w-3 h-3 text-amber-500 shrink-0" />
+                  )}
+                  <span className="truncate">{dayRec.weatherCondition.replace(' (پیش‌بینی اقلیمی)', '')}</span>
+                </div>
+
+                {isToday && (
+                  <div className="mt-1 text-[10px] font-bold text-blue-700 dark:text-blue-400">
+                    روز جاری گزارش
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Selected Gate Live Editor & Inter-Discipline Handoff Matrix */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {selectedStage && (
           <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
                 <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  ویرایشگر زنده مرحله {formatNum(selectedStage.order)}
+                  ویرایشگر زنده گیت تحویل {formatNum(selectedStage.order)}
                 </p>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50 mt-0.5">
                   {selectedStage.title}
@@ -358,7 +394,7 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-semibold text-slate-700 dark:text-slate-300">
-                    درصد پیشرفت مرحله
+                    درصد پیشرفت گیت تحویل
                   </label>
                   <span className="font-bold tabular-nums text-blue-600 dark:text-blue-400">
                     {formatPct(selectedStage.progressPct, 0)}
@@ -399,7 +435,7 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
 
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    تعداد مجوز کار فعال (PTW)
+                    تعداد مجوز کار مرتبط (PTW)
                   </label>
                   <input
                     type="number"
@@ -478,24 +514,28 @@ export const CoordinationFlowchart: React.FC<CoordinationFlowchartProps> = ({
 
         {/* Inter-Discipline Handoff Matrix */}
         <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                ماتریس تحویل بین‌واحدی و کنترل مجوز کار (Handoff & MC Gate)
+                ماتریس تحویل بین‌واحدی و کنترل آمادگی مکانیکال (Handoff & MC Gate)
               </h3>
             </div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              پروتکل LOTO / MC
-            </span>
+            <button
+              type="button"
+              onClick={handleAddStage}
+              className="btn-accent inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              افزودن گیت تحویل
+            </button>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pl-3 font-semibold">مرحله</th>
+                  <th className="py-2 pl-3 font-semibold">گیت تحویل</th>
                   <th className="py-2 px-2 font-semibold">زنجیره تحویل (از ← به)</th>
                   <th className="py-2 px-2 font-semibold">مسئول هماهنگی</th>
                   <th className="py-2 px-2 text-center font-semibold">پیشرفت</th>

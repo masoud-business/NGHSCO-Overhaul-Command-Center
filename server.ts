@@ -5,6 +5,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  DEFAULT_NEYRIZ_OPEN_METEO_URL,
+  buildDeterministicNeyrizForecast,
+  mapOpenMeteoJsonToPayload,
+} from './src/utils/weatherForecast.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -492,6 +497,67 @@ async function createServer() {
     }
   });
 
+  // Live Neyriz weather & end-of-project forecast endpoint
+  app.get('/api/weather/neyriz', async (req, res) => {
+    const startJalali =
+      typeof req.query.start === 'string' && req.query.start.trim()
+        ? req.query.start.trim()
+        : '1405/09/18';
+    const rawDays = Number(req.query.days || 22);
+    const totalDays = Number.isFinite(rawDays) ? Math.max(1, Math.min(60, Math.round(rawDays))) : 22;
+    const rawCustomUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+
+    let targetUrl = DEFAULT_NEYRIZ_OPEN_METEO_URL;
+    let sourceLabel = 'Open-Meteo لایو (ایستگاه نی‌ریز — ۱۶۱۰ متر)';
+    let sourceKind: 'open-meteo-live' | 'custom-link' = 'open-meteo-live';
+
+    if (rawCustomUrl) {
+      try {
+        const parsed = new URL(rawCustomUrl);
+        const host = parsed.hostname.toLowerCase();
+        const isPrivate =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '::1' ||
+          host.startsWith('10.') ||
+          host.startsWith('192.168.') ||
+          host.startsWith('169.254.') ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+        if (parsed.protocol === 'https:' && !isPrivate) {
+          targetUrl = parsed.toString();
+          sourceLabel = `لینک سفارشی هواشناسی (${host})`;
+          sourceKind = 'custom-link';
+        }
+      } catch {
+        // Fallback silently to default Neyriz station URL
+      }
+    }
+
+    try {
+      const weatherResp = await fetch(targetUrl, { signal: AbortSignal.timeout(8500) });
+      if (weatherResp.ok) {
+        const json = (await weatherResp.json()) as Record<string, unknown>;
+        if (json && typeof json === 'object' && 'daily' in json) {
+          res.json(
+            mapOpenMeteoJsonToPayload(
+              json,
+              startJalali,
+              totalDays,
+              sourceLabel,
+              targetUrl,
+              sourceKind
+            )
+          );
+          return;
+        }
+      }
+    } catch {
+      // Fallback to deterministic Neyriz seasonal forecast below
+    }
+
+    res.json(buildDeterministicNeyrizForecast(startJalali, totalDays));
+  });
+
   // Self-contained single-file portable offline desktop bundle (zero IT installation required)
   app.get('/api/portable-app', async (_req, res) => {
     try {
@@ -530,12 +596,61 @@ async function createServer() {
   const disableHmr = !enableHmr || Boolean(process.env.APP_URL);
 
   if (!isProduction) {
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(`
+export class ErrorOverlay extends HTMLElement { constructor(err) { super(); this.err = err; } }
+if (typeof customElements !== 'undefined' && !customElements.get('vite-error-overlay')) {
+  customElements.define('vite-error-overlay', ErrorOverlay);
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(id) { return id; }
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+`);
+      });
+    }
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         allowedHosts: true,
         hmr: disableHmr ? false : true,
+        ws: disableHmr ? false : undefined,
         watch: disableHmr ? null : undefined,
       },
       appType: 'spa',

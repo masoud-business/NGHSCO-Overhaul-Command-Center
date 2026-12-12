@@ -1,7 +1,7 @@
 import { createInitialProjectState } from '../data/seedData';
 import type { OverhaulProjectState, OverhaulTask } from '../types/overhaul';
 
-export const STORAGE_KEY = 'nghsco_overhaul_command_center_v2';
+export const STORAGE_KEY = 'nghsco_overhaul_command_center_v3';
 export const THEME_STORAGE_KEY = 'nghsco_overhaul_theme_v1';
 
 export function deduplicateTasks(tasks: OverhaulTask[]): OverhaulTask[] {
