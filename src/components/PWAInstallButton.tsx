@@ -26,6 +26,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
       ) {
         throw new Error('فایل دریافت‌شده معتبر نیست. لطفاً یک بار صفحه را رفرش کرده و دوباره تلاش کنید.');
       }
+      const sizeMb = (htmlText.length / (1024 * 1024)).toFixed(1);
       const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -34,9 +35,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
       onNotify?.(
-        'نسخه پرتابل تک‌فایل (NGHSCO-Overhaul-Command-Center-Offline.html) دانلود شد — در کامپیوتر با مرورگر Edge یا Chrome رویش دابل‌کلیک کنید.'
+        `فایل تک‌نسخه آفلاین (${sizeMb} مگابایت) دانلود شد — فایل را روی کامپیوتر ذخیره و با مرورگر Chrome یا Edge باز کنید.`
       );
       setShowGuideModal(false);
     } catch (err) {
@@ -127,19 +128,33 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ onNotify }) 
                 روش ۱ (پیشنهادی برای سیستم‌های محدود IT): فایل تک‌نسخه آفلاین (.html)
               </div>
               <p className="text-xs leading-6 text-slate-700 dark:text-slate-300">
-                کل برنامه در قالب <strong>یک فایل HTML مستقل</strong> دانلود می‌شود. بدون نیاز به نصب نرم‌افزار (.exe) و بدون مجوز IT؛ کافیست روی سیستم کارخانه فایل دانلودشده را مستقیماً با مرورگر <strong>Microsoft Edge</strong> یا <strong>Google Chrome</strong> باز کنید (روی دسکتاپ ذخیره کرده و رویش دابل‌کلیک کنید؛ در پیش‌نمایش‌گرهای متنی یا HTML Viewer موبایل باز نکنید).
+                کل برنامه با تمامی داده‌ها (۱,۵۶۳ فعالیت، نمودارها، گزارش PDF و شیت Data) در{' '}
+                <strong>یک فایل HTML بهینه‌شده</strong> دانلود می‌شود. پس از دانلود روی سیستم شرکت، روی فایل کلیک راست کرده و گزینه{' '}
+                <strong>Open with &gt; Google Chrome</strong> یا <strong>Microsoft Edge</strong> را بزنید.
               </p>
-              <button
-                type="button"
-                disabled={downloadingPortable}
-                onClick={handleDownloadPortableApp}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                {downloadingPortable
-                  ? 'در حال آماده‌سازی فایل آفلاین...'
-                  : 'دانلود فایل دسکتاپ تک‌نسخه آفلاین (بدون نیاز به نصب)'}
-              </button>
+              <p className="text-[11px] leading-5 text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-lg px-2.5 py-1.5">
+                نکته مهم: اگر فایل را داخل پیش‌نمایش‌گر موبایل، تلگرام/واتساپ یا Notepad باز کنید فقط متن و کد دیده می‌شود؛ همچنین در ویندوز اگر کلیک راست روی فایل گزینه Unblock داشت، تیک آن را بزنید تا اسکریپت مرورگر بدون محدودیت اجرا شود.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  disabled={downloadingPortable}
+                  onClick={handleDownloadPortableApp}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {downloadingPortable
+                    ? 'در حال آماده‌سازی فایل آفلاین (تولید نسخه فشرده)...'
+                    : 'دانلود فایل دسکتاپ تک‌نسخه آفلاین (.html)'}
+                </button>
+                <a
+                  href="/api/portable-app"
+                  download="NGHSCO-Overhaul-Command-Center-Offline.html"
+                  className="inline-flex items-center justify-center rounded-lg border border-emerald-300 dark:border-emerald-800 px-3 py-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 whitespace-nowrap"
+                >
+                  دانلود مستقیم
+                </a>
+              </div>
             </div>
 
             {/* Option 2: Browser PWA Desktop App */}

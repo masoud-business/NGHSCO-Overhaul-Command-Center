@@ -873,9 +873,9 @@ export function computeDataSheetSnapshot(
       ? sorted.find((r) => r.day === selectedDay && r.overhaulActualHrs !== null)
       : undefined) ?? latestActualRow;
 
-  const prevRow = sorted.find((r) => r.day === activeRow.day - 1);
+  const prevRow = activeRow ? sorted.find((r) => r.day === activeRow.day - 1) : undefined;
 
-  const totalBaselinePlanHrs = lastRow?.overhaulPlanHrs ?? 31767;
+  const totalBaselinePlanHrs = lastRow?.overhaulPlanHrs ?? 30296;
   const overhaulActualHrs = activeRow?.overhaulActualHrs ?? 0;
   const overhaulPlanHrs = activeRow?.overhaulPlanHrs ?? 0;
   const overhaulActualPct = activeRow?.overhaulActualPct ?? 0;
@@ -929,37 +929,37 @@ export function computeDataSheetSnapshot(
       'Mechanical',
       DISCIPLINE_LABELS.Mechanical,
       DISC_COLORS.Mechanical,
-      activeRow.mechanicalActualHrs,
-      activeRow.mechanicalPlanHrs,
-      lastRow.mechanicalPlanHrs,
-      activeRow.mechanicalActualPct
+      activeRow?.mechanicalActualHrs ?? null,
+      activeRow?.mechanicalPlanHrs ?? 0,
+      lastRow?.mechanicalPlanHrs ?? 0,
+      activeRow?.mechanicalActualPct ?? null
     ),
     buildMetric(
       'Electrical',
       DISCIPLINE_LABELS.Electrical,
       DISC_COLORS.Electrical,
-      activeRow.electricalActualHrs,
-      activeRow.electricalPlanHrs,
-      lastRow.electricalPlanHrs,
-      activeRow.electricalActualPct
+      activeRow?.electricalActualHrs ?? null,
+      activeRow?.electricalPlanHrs ?? 0,
+      lastRow?.electricalPlanHrs ?? 0,
+      activeRow?.electricalActualPct ?? null
     ),
     buildMetric(
       'Instrumentation',
       DISCIPLINE_LABELS.Instrumentation,
       DISC_COLORS.Instrumentation,
-      activeRow.instrumentationActualHrs,
-      activeRow.instrumentationPlanHrs,
-      lastRow.instrumentationPlanHrs,
-      activeRow.instrumentationActualPct
+      activeRow?.instrumentationActualHrs ?? null,
+      activeRow?.instrumentationPlanHrs ?? 0,
+      lastRow?.instrumentationPlanHrs ?? 0,
+      activeRow?.instrumentationActualPct ?? null
     ),
     buildMetric(
       'Refractory',
       DISCIPLINE_LABELS.Refractory,
       DISC_COLORS.Refractory,
-      activeRow.refractoryActualHrs,
-      activeRow.refractoryPlanHrs,
-      lastRow.refractoryPlanHrs,
-      activeRow.refractoryActualPct
+      activeRow?.refractoryActualHrs ?? null,
+      activeRow?.refractoryPlanHrs ?? 0,
+      lastRow?.refractoryPlanHrs ?? 0,
+      activeRow?.refractoryActualPct ?? null
     ),
   ];
 
@@ -968,28 +968,28 @@ export function computeDataSheetSnapshot(
       'Core',
       AREA_LABELS.Core,
       AREA_COLORS.Core,
-      activeRow.coreActualHrs,
-      activeRow.corePlanHrs,
-      lastRow.corePlanHrs,
-      activeRow.coreActualPct
+      activeRow?.coreActualHrs ?? null,
+      activeRow?.corePlanHrs ?? 0,
+      lastRow?.corePlanHrs ?? 0,
+      activeRow?.coreActualPct ?? null
     ),
     buildMetric(
       'MHU',
       AREA_LABELS.MHU,
       AREA_COLORS.MHU,
-      activeRow.mhuActualHrs,
-      activeRow.mhuPlanHrs,
-      lastRow.mhuPlanHrs,
-      activeRow.mhuActualPct
+      activeRow?.mhuActualHrs ?? null,
+      activeRow?.mhuPlanHrs ?? 0,
+      lastRow?.mhuPlanHrs ?? 0,
+      activeRow?.mhuActualPct ?? null
     ),
     buildMetric(
       'Utility',
       AREA_LABELS.Utility,
       AREA_COLORS.Utility,
-      activeRow.utilityActualHrs,
-      activeRow.utilityPlanHrs,
-      lastRow.utilityPlanHrs,
-      activeRow.utilityActualPct
+      activeRow?.utilityActualHrs ?? null,
+      activeRow?.utilityPlanHrs ?? 0,
+      lastRow?.utilityPlanHrs ?? 0,
+      activeRow?.utilityActualPct ?? null
     ),
   ];
 
@@ -1093,8 +1093,8 @@ export function computeDataSheetSnapshot(
   });
 
   return {
-    activeDay: activeRow.day,
-    activeDateJalali: activeRow.dateJalali,
+    activeDay: activeRow?.day ?? 1,
+    activeDateJalali: activeRow?.dateJalali ?? '1405/09/18',
     totalDays: sorted.length,
     overhaulActualHrs,
     overhaulPlanHrs,
@@ -1108,9 +1108,9 @@ export function computeDataSheetSnapshot(
     spi,
     dailyGainHrs,
     dailyGainPct,
-    weather: activeRow.weather,
-    minTemp: activeRow.minTemp,
-    maxTemp: activeRow.maxTemp,
+    weather: activeRow?.weather ?? 'آفتابی',
+    minTemp: activeRow?.minTemp ?? null,
+    maxTemp: activeRow?.maxTemp ?? null,
     disciplineDonuts,
     areaDonuts,
     disciplinePie,
@@ -1139,10 +1139,7 @@ export function buildOfflineStoAuditReport(
   const laggingDisc = [...ds.disciplineDonuts].sort((a, b) => a.varianceHrs - b.varianceHrs)[0];
   const leadingDisc = [...ds.disciplineDonuts].sort((a, b) => b.actualPct - a.actualPct)[0];
   const activeStages = state.coordinationStages.filter((s) => s.status === 'at_risk' || s.status === 'active');
-  const permitList = state.permitCategories ?? [];
-  const totalPermits = permitList.length
-    ? permitList.reduce((s, p) => s + p.activeCount, 0)
-    : state.coordinationStages.reduce((s, st) => s + st.activePermits, 0);
+  const completedStagesCount = state.coordinationStages.filter((s) => s.status === 'completed').length;
 
   return [
     `# گزارش تحلیل مهندسی آفلاین اورهال (${state.projectName})`,
@@ -1162,7 +1159,7 @@ export function buildOfflineStoAuditReport(
       (t, i) =>
         `${i + 1}. **[${t.wbs}] ${t.taskName}** (${DISCIPLINE_LABELS[t.discipline]} / ${AREA_LABELS[t.area]}) — واقعی ${t.percentComplete}٪ در برابر برنامه ${t.plannedPercentAtDay10}٪ | اقدام جبرانی: ${t.correctiveAction}`
     ),
-    `- **وضعیت پرمیت‌های ایمنی (PTW):** مجموع **${totalPermits}** پرمیت فعال (${permitList.map((p) => `${p.typeName}: ${p.activeCount}`).join(' · ')}) هم‌زمان با پایش ${activeStages.length} گلوگاه اجرایی.`,
+    `- **وضعیت گیت‌های تحویل بین‌واحدی (MC):** تکمیل ${completedStagesCount} از ${state.coordinationStages.length} گیت تحویل و پایش فعال ${activeStages.length} گیت در جریان سایت.`,
     '',
     '## ۴. توصیه‌های عملیاتی ۲۴ ساعت آینده (بدون نیاز به اینترنت)',
     `1. **تمرکز منابع بر ${laggingDisc.label} و ناحیه Core:** جبران کسری ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} نفر-ساعتی از طریق همپوشانی شیفت شب و حذف تداخل داربست/نسوز.`,

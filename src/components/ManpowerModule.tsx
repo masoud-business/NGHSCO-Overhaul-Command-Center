@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   Bar,
   CartesianGrid,
@@ -11,6 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Clock, Upload } from 'lucide-react';
 import type { DailyManpowerLog, GlobalFilters } from '../types/overhaul';
 import type { ProductivityPoint } from '../utils/analytics';
 import {
@@ -34,6 +35,8 @@ interface ManpowerModuleProps {
     actualHeadcount: number,
     loggedManHours: number
   ) => void;
+  onImportManpowerCsv?: (file: File) => Promise<void> | void;
+  onAutoFillManHours?: (day: number) => void;
 }
 
 const STACK_PALETTE = [
@@ -57,10 +60,17 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
   isDark,
   chartAnimations = false,
   onUpdateAttendance,
+  onImportManpowerCsv,
+  onAutoFillManHours,
 }) => {
-  const effectiveDay = Math.min(filters.reportDay, currentReportDay);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const directDayLog = manpowerLogs.find((l) => l.day === filters.reportDay);
+  const fallbackDay = Math.min(filters.reportDay, currentReportDay);
   const activeDayLog =
-    manpowerLogs.find((l) => l.day === effectiveDay) ?? manpowerLogs[manpowerLogs.length - 1];
+    directDayLog ??
+    manpowerLogs.find((l) => l.day === fallbackDay) ??
+    manpowerLogs[manpowerLogs.length - 1];
+  const effectiveDay = activeDayLog?.day ?? fallbackDay;
 
   const axisColor = isDark ? '#94A3B8' : '#64748B';
   const gridColor = isDark ? '#1E293B' : '#E2E8F0';
@@ -106,29 +116,82 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
     return row;
   });
 
+  const activeHoursDays = productivity.filter((p) => p.loggedManHours > 0 && p.totalHeadcount > 0);
   const avgProductivity =
-    productivity.length > 0
+    activeHoursDays.length > 0
       ? Math.round(
-          (productivity.reduce((s, p) => s + p.hoursPerPersonDay, 0) / productivity.length) * 100
+          (activeHoursDays.reduce((s, p) => s + p.hoursPerPersonDay, 0) / activeHoursDays.length) * 100
         ) / 100
       : 0;
   const totalLoggedManHours = productivity.reduce((s, p) => s + p.loggedManHours, 0);
   const totalManDays = productivity.reduce((s, p) => s + p.totalHeadcount, 0);
 
   const activeDaysWithData = productivity.filter((p) => p.totalHeadcount > 0);
-  const lowestProdDay =
+  const peakHeadcountDay =
     activeDaysWithData.length > 0
-      ? activeDaysWithData.reduce((min, cur) =>
-          cur.hoursPerPersonDay < min.hoursPerPersonDay ? cur : min
+      ? activeDaysWithData.reduce((max, cur) =>
+          cur.totalHeadcount > max.totalHeadcount ? cur : max
         )
       : null;
 
   return (
     <div className="space-y-6">
+      {/* CSV Attendance Import Toolbar */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-slate-600 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">
+            آمار تجمیع‌شده {toPersianDigits(baseEntries.length)} واحد سازمانی و پیمانکاری
+          </span>
+          <span className="mx-2 text-slate-400">·</span>
+          <span>
+            ثبت واقعی در {toPersianDigits(activeDaysWithData.length)} روز از {toPersianDigits(manpowerLogs.length)} روز دوره (اوج حضور: روز{' '}
+            {peakHeadcountDay ? `${toPersianDigits(peakHeadcountDay.day)} با ${formatNumberFa(peakHeadcountDay.totalHeadcount)} نفر` : '—'})
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {onAutoFillManHours && activeDayLog && (
+            <button
+              type="button"
+              onClick={() => onAutoFillManHours(activeDayLog.day)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              محاسبه نفر-ساعت روز {toPersianDigits(activeDayLog.day)} (× ۸.۵ ساعت)
+            </button>
+          )}
+          {onImportManpowerCsv && (
+            <>
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,.xlsx,.xls"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void onImportManpowerCsv(file);
+                  if (csvInputRef.current) csvInputRef.current.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => csvInputRef.current?.click()}
+                className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                بارگذاری CSV آمار حضور پیمانکاران
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Top 3 Productivity Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">مجموع نفر-روز تجمعی تا روز {toPersianDigits(effectiveDay)}</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            مجموع نفر-روز تجمعی ({toPersianDigits(manpowerLogs.length)} روز ثبت‌شده)
+          </div>
           <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-2 tabular-nums">
             {formatNumberFa(totalManDays)} <span className="text-xs font-medium text-slate-500">نفر-روز</span>
           </div>
@@ -139,26 +202,41 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">میانگین بهره‌وری (ساعت مفید / نفر-روز)</div>
           <div className="text-2xl font-extrabold text-blue-700 dark:text-blue-400 mt-2 tabular-nums">
-            {formatNumberFa(avgProductivity, 2)} <span className="text-xs font-medium text-slate-500">ساعت از ۸.۵ هدف</span>
+            {totalLoggedManHours > 0 ? (
+              <>
+                {formatNumberFa(avgProductivity, 2)}{' '}
+                <span className="text-xs font-medium text-slate-500">ساعت از ۸.۵ هدف</span>
+              </>
+            ) : (
+              <span className="text-base font-bold text-slate-600 dark:text-slate-300">در انتظار ثبت نفر-ساعت</span>
+            )}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-            نرخ بهره‌وری موثر سایت: {formatPercentFa((avgProductivity / 8.5) * 100, 1)}
+            {totalLoggedManHours > 0
+              ? `نرخ بهره‌وری موثر سایت: ${formatPercentFa((avgProductivity / 8.5) * 100, 1)}`
+              : 'با ثبت یا محاسبه نفر-ساعت، ضریب بهره‌وری به‌روز می‌شود'}
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">پایش بهره‌وری / کمترین بازدهی ثبت‌شده</div>
-          <div className="text-2xl font-extrabold text-amber-700 dark:text-amber-400 mt-2 tabular-nums">
-            {lowestProdDay
-              ? `روز ${toPersianDigits(lowestProdDay.day)} (${formatNumberFa(lowestProdDay.hoursPerPersonDay, 2)} h/d)`
+          <div className="text-xs text-slate-500 dark:text-slate-400">اوج حضور نفرات در سایت (Peak)</div>
+          <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 mt-2 tabular-nums">
+            {peakHeadcountDay
+              ? `${formatNumberFa(peakHeadcountDay.totalHeadcount)} نفر (روز ${toPersianDigits(peakHeadcountDay.day)})`
               : 'آماده ثبت حضور'}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            {lowestProdDay
-              ? `ثبت‌شده در تاریخ ${toPersianDigits(lowestProdDay.dateJalali)} — بررسی نیاز به رفع مانع اجرایی`
-              : `${toPersianDigits(baseEntries.length)} واحد/پیمانکار بارگذاری‌شده از فایل MSP XML`}
+            {peakHeadcountDay
+              ? `تاریخ ${toPersianDigits(peakHeadcountDay.dateJalali)} — پیمانکاری: ${formatNumberFa(peakHeadcountDay.contractorHeadcount)} · سازمانی: ${formatNumberFa(peakHeadcountDay.internalHeadcount)}`
+              : `${toPersianDigits(baseEntries.length)} واحد/پیمانکار آماده ثبت آمار`}
           </div>
         </div>
       </div>
+
+      {totalManDays === 0 && (
+        <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 text-xs text-blue-900 dark:text-blue-200">
+          هنوز آمار حضور و نفر-ساعت واقعی {toPersianDigits(baseEntries.length)} گروه پیمانکاری و سازمانی ثبت نشده است. می‌توانید از دکمه بارگذاری CSV بالا یا جدول زیر استفاده کنید.
+        </div>
+      )}
 
       {/* Stacked Bar Chart: Daily Headcount by Contractors & Internal Units */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
@@ -167,11 +245,11 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
             روند حضور روزانه نیروی انسانی به تفکیک پیمانکاران و واحدهای سازمانی (Stacked Bar)
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            ترکیب نفرات حاضر در سایت برای {toPersianDigits(baseEntries.length)} گروه و پیمانکار استخراج‌شده از برنامه مبنا (قابل ویرایش در جدول زیر)
+            آمار واقعی حضور نفرات برای {toPersianDigits(baseEntries.length)} گروه و پیمانکار (قابل به‌روزرسانی با آپلود CSV یا ویرایش در جدول زیر)
           </p>
         </div>
         <div className="h-[340px] w-full" dir="ltr">
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
             <ComposedChart data={stackedChartData} margin={{ top: 10, right: 12, left: 4, bottom: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
               <XAxis
@@ -227,11 +305,11 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
             تحلیل بهره‌وری نیروی انسانی: مقایسه نفر-ساعت ثبت‌شده در برابر نفر-روز حاضر در سایت
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            شناسایی روزهای دارای اتلاف وقت، توقف مجوز کار (PTW) یا کمبود نیروی تخصصی نسبت به خط هدف ۸.۵ ساعت مفید به ازای هر نفر
+            شناسایی روزهای دارای اتلاف وقت یا کمبود نیروی تخصصی نسبت به خط هدف ۸.۵ ساعت مفید به ازای هر نفر
           </p>
         </div>
         <div className="h-[300px] w-full" dir="ltr">
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
             <ComposedChart data={productivity} margin={{ top: 10, right: 16, left: 4, bottom: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
               <XAxis
@@ -334,8 +412,17 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                       : 0;
                   return (
                     <tr key={entry.contractorId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 pl-3 font-semibold text-slate-900 dark:text-slate-100">
-                        {entry.name}
+                      <td className="py-2.5 pl-3">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {entry.name}
+                        </div>
+                        {(entry.receiverName || entry.activityDescription) && (
+                          <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {entry.receiverName ? `تحویل‌گیرنده: ${entry.receiverName}` : ''}
+                            {entry.receiverName && entry.activityDescription ? ' · ' : ''}
+                            {entry.activityDescription ?? ''}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-2 text-center text-slate-600 dark:text-slate-300">
                         {entry.type === 'contractor' ? 'پیمانکاری' : 'سازمانی'}
@@ -386,19 +473,44 @@ export const ManpowerModule: React.FC<ManpowerModuleProps> = ({
                       </td>
                       <td
                         className={`py-2.5 pr-2 text-center font-bold ${
-                          ratio >= 7.8
+                          entry.loggedManHours === 0
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : ratio >= 7.8
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : ratio >= 7.0
                             ? 'text-amber-700 dark:text-amber-400'
                             : 'text-rose-700 dark:text-rose-400'
                         }`}
                       >
-                        {formatNumberFa(ratio, 2)}
+                        {entry.loggedManHours > 0 ? formatNumberFa(ratio, 2) : '—'}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
+              <tfoot className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 font-bold text-slate-900 dark:text-white tabular-nums">
+                <tr>
+                  <td colSpan={3} className="py-2.5 pl-3">
+                    جمع کل روز {toPersianDigits(activeDayLog.day)} ({toPersianDigits(activeDayLog.dateJalali)})
+                  </td>
+                  <td className="py-2.5 px-2 text-center">
+                    {formatNumberFa(activeDayLog.entries.reduce((s, e) => s + e.plannedHeadcount, 0))}
+                  </td>
+                  <td className="py-2.5 px-2 text-center text-blue-700 dark:text-blue-400">
+                    {formatNumberFa(activeDayLog.entries.reduce((s, e) => s + e.actualHeadcount, 0))} نفر
+                  </td>
+                  <td className="py-2.5 px-2 text-center">
+                    {formatNumberFa(activeDayLog.entries.reduce((s, e) => s + e.loggedManHours, 0))} ساعت
+                  </td>
+                  <td className="py-2.5 pr-2 text-center">
+                    {(() => {
+                      const totH = activeDayLog.entries.reduce((s, e) => s + e.loggedManHours, 0);
+                      const totP = activeDayLog.entries.reduce((s, e) => s + e.actualHeadcount, 0);
+                      return totH > 0 && totP > 0 ? formatNumberFa(totH / totP, 2) : '—';
+                    })()}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </section>

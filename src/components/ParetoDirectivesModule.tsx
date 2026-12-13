@@ -154,78 +154,92 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
         </div>
 
         <div className="h-[340px] w-full" dir="ltr">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={pareto} margin={{ top: 12, right: 20, left: 10, bottom: 32 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-              <XAxis
-                dataKey="category"
-                tick={{ fill: axisColor, fontSize: 10 }}
-                interval={0}
-                angle={-15}
-                textAnchor="end"
-                height={55}
-              />
-              <YAxis
-                yAxisId="hours"
-                orientation="left"
-                tick={{ fill: axisColor, fontSize: 11 }}
-                tickFormatter={(v) => formatNumberFa(v)}
-              />
-              <YAxis
-                yAxisId="pct"
-                orientation="right"
-                domain={[0, 100]}
-                tick={{ fill: axisColor, fontSize: 11 }}
-                tickFormatter={(v) => `${toPersianDigits(v)}%`}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: tooltipBg,
-                  borderColor: tooltipBorder,
-                  borderRadius: '10px',
-                  fontSize: '12px',
-                  direction: 'rtl',
-                  textAlign: 'right',
-                }}
-                formatter={(value: unknown, name?: string | number) => {
-                  const labelName = String(name ?? '');
-                  return [
-                    labelName.includes('تجمعی')
-                      ? formatPercentFa(Number(value))
-                      : `${formatNumberFa(Number(value))} نفر-ساعت`,
-                    labelName,
-                  ];
-                }}
-              />
-              <Legend wrapperStyle={{ fontSize: '12px' }} />
-              <ReferenceLine
-                yAxisId="pct"
-                y={80}
-                stroke="#DC2626"
-                strokeDasharray="4 4"
-                label={{ value: 'آستانه ۸۰٪ پارتو', fill: '#DC2626', fontSize: 11 }}
-              />
-              <Bar
-                yAxisId="hours"
-                dataKey="impactHours"
-                name="ساعات تاخیر (نفر-ساعت)"
-                fill="#2563EB"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={44}
-                isAnimationActive={chartAnimations}
-              />
-              <Line
-                yAxisId="pct"
-                type="monotone"
-                dataKey="cumulativePct"
-                name="درصد تجمعی پارتو (%)"
-                stroke="#D97706"
-                strokeWidth={2.5}
-                dot={{ r: 4, fill: '#D97706' }}
-                isAnimationActive={chartAnimations}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
+          {pareto.length === 0 ? (
+            <div
+              dir="rtl"
+              className="h-full w-full flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/30 p-6 text-center"
+            >
+              <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                هنوز مورد تاخیر یا گلوگاه اجرایی ثبت نشده است
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-md">
+                به محض ثبت اولین مورد در جدول «فهرست ریسک‌ها و علل تاخیر» در پایین همین صفحه، نمودار پارتو ۸۰/۲۰ به‌صورت خودکار ترسیم می‌شود.
+              </p>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
+              <ComposedChart data={pareto} margin={{ top: 12, right: 20, left: 10, bottom: 32 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                <XAxis
+                  dataKey="category"
+                  tick={{ fill: axisColor, fontSize: 10 }}
+                  interval={0}
+                  angle={-15}
+                  textAnchor="end"
+                  height={55}
+                />
+                <YAxis
+                  yAxisId="hours"
+                  orientation="left"
+                  tick={{ fill: axisColor, fontSize: 11 }}
+                  tickFormatter={(v) => formatNumberFa(v)}
+                />
+                <YAxis
+                  yAxisId="pct"
+                  orientation="right"
+                  domain={[0, 100]}
+                  tick={{ fill: axisColor, fontSize: 11 }}
+                  tickFormatter={(v) => `${toPersianDigits(v)}%`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: tooltipBg,
+                    borderColor: tooltipBorder,
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    direction: 'rtl',
+                    textAlign: 'right',
+                  }}
+                  formatter={(value: unknown, name?: string | number) => {
+                    const labelName = String(name ?? '');
+                    return [
+                      labelName.includes('تجمعی')
+                        ? formatPercentFa(Number(value))
+                        : `${formatNumberFa(Number(value))} نفر-ساعت`,
+                      labelName,
+                    ];
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <ReferenceLine
+                  yAxisId="pct"
+                  y={80}
+                  stroke="#DC2626"
+                  strokeDasharray="4 4"
+                  label={{ value: 'آستانه ۸۰٪ پارتو', fill: '#DC2626', fontSize: 11 }}
+                />
+                <Bar
+                  yAxisId="hours"
+                  dataKey="impactHours"
+                  name="ساعات تاخیر (نفر-ساعت)"
+                  fill="#2563EB"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={44}
+                  isAnimationActive={chartAnimations}
+                />
+                <Line
+                  yAxisId="pct"
+                  type="monotone"
+                  dataKey="cumulativePct"
+                  name="درصد تجمعی پارتو (%)"
+                  stroke="#D97706"
+                  strokeWidth={2.5}
+                  dot={{ r: 4, fill: '#D97706' }}
+                  isAnimationActive={chartAnimations}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </section>
 
@@ -298,54 +312,60 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
           {dirErr && <p className="text-xs text-rose-600 mb-3">{dirErr}</p>}
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
-            {directives.map((dir) => (
-              <div key={dir.id} className="py-3 flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onToggleDirective(dir.id)}
-                    aria-label={`تغییر وضعیت مصوبه ${dir.topic}`}
-                    className="mt-0.5 text-blue-700 dark:text-blue-400 cursor-pointer shrink-0"
-                  >
-                    {dir.resolved ? (
-                      <CheckSquare className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
-                  <div className={dir.resolved ? 'opacity-60 line-through' : ''}>
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {dir.topic}
-                      <span
-                        className={`mr-2 font-semibold ${
-                          dir.priority === 'urgent'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : dir.priority === 'high'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        · {dir.priority === 'urgent' ? 'فوری' : dir.priority === 'high' ? 'اولویت بالا' : 'عادی'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                      {dir.decisionRequired}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                      مسئول: {dir.owner} · مهلت: {toPersianDigits(dir.dueDate)}
+            {directives.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                هنوز مصوبه مدیریتی ثبت نشده است؛ برای ثبت مصوبه جدید از فرم بالا استفاده کنید.
+              </div>
+            ) : (
+              directives.map((dir) => (
+                <div key={dir.id} className="py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleDirective(dir.id)}
+                      aria-label={`تغییر وضعیت مصوبه ${dir.topic}`}
+                      className="mt-0.5 text-blue-700 dark:text-blue-400 cursor-pointer shrink-0"
+                    >
+                      {dir.resolved ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                    <div className={dir.resolved ? 'opacity-60 line-through' : ''}>
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {dir.topic}
+                        <span
+                          className={`mr-2 font-semibold ${
+                            dir.priority === 'urgent'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : dir.priority === 'high'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          · {dir.priority === 'urgent' ? 'فوری' : dir.priority === 'high' ? 'اولویت بالا' : 'عادی'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                        {dir.decisionRequired}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                        مسئول: {dir.owner} · مهلت: {toPersianDigits(dir.dueDate)}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteDirective(dir.id)}
+                    aria-label={`حذف مصوبه ${dir.topic}`}
+                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteDirective(dir.id)}
-                  aria-label={`حذف مصوبه ${dir.topic}`}
-                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
       </div>
@@ -445,57 +465,65 @@ export const ParetoDirectivesModule: React.FC<ParetoDirectivesModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {issues.map((iss) => (
-                <tr key={iss.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="py-3 pl-3">
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">{iss.title}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      دسته: {iss.category} · روز {toPersianDigits(iss.reportedDay)}
-                    </div>
-                  </td>
-                  <td className="py-3 px-2 text-center whitespace-nowrap text-slate-600 dark:text-slate-300">
-                    {DISCIPLINE_LABELS[iss.discipline]} / {iss.area}
-                  </td>
-                  <td className="py-3 px-2 text-center font-bold tabular-nums text-rose-700 dark:text-rose-400">
-                    {formatNumberFa(iss.impactHours)}
-                  </td>
-                  <td className="py-3 px-2 text-center whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => onToggleIssueStatus(iss.id)}
-                      className={`text-xs font-semibold underline-offset-2 hover:underline cursor-pointer ${
-                        iss.status === 'resolved'
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : iss.status === 'mitigating'
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : 'text-rose-700 dark:text-rose-400'
-                      }`}
-                    >
-                      {iss.status === 'resolved'
-                        ? 'رفع‌شده'
-                        : iss.status === 'mitigating'
-                        ? 'در حال جبران'
-                        : 'باز'}
-                    </button>
-                  </td>
-                  <td className="py-3 px-2 max-w-sm">
-                    <div className="font-medium text-slate-800 dark:text-slate-200">{iss.owner}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {iss.mitigationPlan}
-                    </div>
-                  </td>
-                  <td className="py-3 pr-2 text-center">
-                    <button
-                      type="button"
-                      onClick={() => onDeleteIssue(iss.id)}
-                      aria-label={`حذف مشکل ${iss.title}`}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+              {issues.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                    هیچ مورد تاخیر یا ریسک اجرایی ثبت نشده است؛ در صورت بروز مانع، از فرم بالا اضافه کنید.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                issues.map((iss) => (
+                  <tr key={iss.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3 pl-3">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{iss.title}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        دسته: {iss.category} · روز {toPersianDigits(iss.reportedDay)}
+                      </div>
+                    </td>
+                    <td className="py-3 px-2 text-center whitespace-nowrap text-slate-600 dark:text-slate-300">
+                      {DISCIPLINE_LABELS[iss.discipline]} / {iss.area}
+                    </td>
+                    <td className="py-3 px-2 text-center font-bold tabular-nums text-rose-700 dark:text-rose-400">
+                      {formatNumberFa(iss.impactHours)}
+                    </td>
+                    <td className="py-3 px-2 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => onToggleIssueStatus(iss.id)}
+                        className={`text-xs font-semibold underline-offset-2 hover:underline cursor-pointer ${
+                          iss.status === 'resolved'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : iss.status === 'mitigating'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-rose-700 dark:text-rose-400'
+                        }`}
+                      >
+                        {iss.status === 'resolved'
+                          ? 'رفع‌شده'
+                          : iss.status === 'mitigating'
+                          ? 'در حال جبران'
+                          : 'باز'}
+                      </button>
+                    </td>
+                    <td className="py-3 px-2 max-w-sm">
+                      <div className="font-medium text-slate-800 dark:text-slate-200">{iss.owner}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {iss.mitigationPlan}
+                      </div>
+                    </td>
+                    <td className="py-3 pr-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => onDeleteIssue(iss.id)}
+                        aria-label={`حذف مشکل ${iss.title}`}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

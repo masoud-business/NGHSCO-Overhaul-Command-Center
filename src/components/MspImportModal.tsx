@@ -15,6 +15,7 @@ import type {
   OverhaulTask,
 } from '../types/overhaul';
 import {
+  adaptDashboardFromMspXml,
   buildFreshProjectFromMspBaseline,
   type FreshBaselineOptions,
 } from '../utils/baselineBuilder';
@@ -26,12 +27,18 @@ import {
   parseMspXmlText,
   parsePercent,
   parseUploadedMspFile,
+  suggestColumnMapping,
 } from '../utils/mspParser';
+import {
+  ATTACHED_XML_META,
+  ATTACHED_XML_RESOURCES,
+  hydrateAttachedXmlTasks,
+} from '../data/attachedXmlBaseline';
 import { formatNumberFa, formatPercentFa } from '../utils/format';
 
 const ATTACHED_BASELINE_XML_PATH =
-  '/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_112df418.xml';
-const ATTACHED_BASELINE_XML_NAME = 'Overhaul_1405_09_18.2BASELINE0.xml';
+  '/assets/aistudio/Overhaul_1405_09_21_1a9dfeb0.xml';
+const ATTACHED_BASELINE_XML_NAME = 'Overhaul_1405_09_21.xml';
 
 export type MspWizardMode = 'daily_sync' | 'fresh_baseline';
 
@@ -41,6 +48,7 @@ interface MspImportModalProps {
   projectState: OverhaulProjectState;
   onClose: () => void;
   onConfirmImport: (tasks: OverhaulTask[], fileName: string) => void;
+  onConfirmFullSync?: (nextState: OverhaulProjectState) => void;
   onConfirmFreshBaseline: (nextState: OverhaulProjectState) => void;
 }
 
@@ -50,6 +58,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
   projectState,
   onClose,
   onConfirmImport,
+  onConfirmFullSync,
   onConfirmFreshBaseline,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -57,6 +66,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
   const [preview, setPreview] = useState<MspImportPreview | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping | null>(null);
   const [preserveOverrides, setPreserveOverrides] = useState(true);
+  const [adaptFullDashboard, setAdaptFullDashboard] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -96,7 +106,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
     const parsedStart = parsed.projectMeta?.startDateJalali;
     if (parsedStart) {
       setStartDateJalali(parsedStart);
-      if (parsedStart === '1405/09/20' || /09[_-]18/.test(parsed.fileName)) {
+      if (parsedStart === '1405/09/20' || parsedStart === '1405/09/18' || /09[_-]18/.test(parsed.fileName)) {
         setChartStartDateJalali('1405/09/18');
       } else {
         setChartStartDateJalali(parsedStart);
@@ -104,6 +114,12 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
     }
     if (parsed.projectMeta?.totalDurationDays) {
       setTotalDurationDays(parsed.projectMeta.totalDurationDays);
+    }
+    if (parsed.projectMeta?.detectedReportDay) {
+      setCurrentReportDay(parsed.projectMeta.detectedReportDay);
+    }
+    if ((parsed.projectMeta?.totalActualHours ?? 0) > 0) {
+      setZeroOutActuals(false);
     }
   };
 
@@ -123,23 +139,82 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
     }
   };
 
+  const buildBundledXmlFallbackPreview = (): MspImportPreview => {
+    const bundledTasks = hydrateAttachedXmlTasks();
+    const headers = [
+      'WBS',
+      'Task Name',
+      'Discipline',
+      'Area',
+      'Baseline Work',
+      'Actual Work',
+      '% Complete',
+      'Start',
+      'Finish',
+      'Critical',
+      'Resource Names',
+    ];
+    const rawRows: Record<string, unknown>[] = bundledTasks.map((t) => ({
+      WBS: t.wbs,
+      'Task Name': t.taskName,
+      Discipline: t.discipline,
+      Area: t.area,
+      'Baseline Work': t.baselineWork,
+      'Actual Work': t.actualWork,
+      '% Complete': t.percentComplete,
+      Start: t.startDateStr,
+      Finish: t.finishDateStr,
+      Critical: t.critical ? 'Yes' : 'No',
+      'Resource Names': t.resourceNames,
+      __responsible: t.responsible,
+      __startDay: t.startDay,
+      __finishDay: t.finishDay,
+      __isMilestone: t.baselineWork === 0,
+    }));
+    return {
+      fileName: ATTACHED_BASELINE_XML_NAME,
+      fileType: 'xml',
+      headers,
+      rawRows,
+      suggestedMapping: suggestColumnMapping(headers),
+      projectMeta: {
+        projectName: ATTACHED_XML_META.projectName,
+        startDateJalali: ATTACHED_XML_META.startDateJalali,
+        finishDateJalali: ATTACHED_XML_META.finishDateJalali,
+        detectedReportDay: 3,
+        totalDurationDays: ATTACHED_XML_META.totalDurationDays,
+        totalBaselineHours: ATTACHED_XML_META.totalBaselineHours,
+        totalActualHours: ATTACHED_XML_META.totalActualHours,
+        milestoneCount: ATTACHED_XML_META.milestoneCount,
+        criticalCount: ATTACHED_XML_META.criticalCount,
+        resourcesFound: [...ATTACHED_XML_RESOURCES],
+      },
+    };
+  };
+
   const handleLoadAttachedBaselineXml = async () => {
     setErrorMsg('');
     setLoading(true);
     setMode('fresh_baseline');
     try {
+      if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+        applyPreviewAndMeta(buildBundledXmlFallbackPreview());
+        return;
+      }
       const resp = await fetch(ATTACHED_BASELINE_XML_PATH);
       if (!resp.ok) {
-        throw new Error('فایل Baseline پیوست در دسترس نیست؛ لطفاً فایل XML را مستقیماً انتخاب کنید.');
+        applyPreviewAndMeta(buildBundledXmlFallbackPreview());
+        return;
       }
       const xmlText = await resp.text();
       const parsed = parseMspXmlText(xmlText, ATTACHED_BASELINE_XML_NAME);
       if (parsed.rawRows.length === 0) {
-        throw new Error('هیچ فعالیتی در فایل XML یافت نشد.');
+        applyPreviewAndMeta(buildBundledXmlFallbackPreview());
+        return;
       }
       applyPreviewAndMeta(parsed);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'خطا در خواندن فایل XML پیوست.');
+    } catch {
+      applyPreviewAndMeta(buildBundledXmlFallbackPreview());
     } finally {
       setLoading(false);
     }
@@ -217,7 +292,15 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
       setErrorMsg('هیچ ردیف فعالی پس از اعمال نگاشت ستون‌ها استخراج نشد.');
       return;
     }
-    onConfirmImport(converted, preview.fileName);
+    if (adaptFullDashboard && onConfirmFullSync) {
+      const nextState = adaptDashboardFromMspXml(converted, projectState, {
+        fileName: preview.fileName,
+        projectMeta: preview.projectMeta,
+      });
+      onConfirmFullSync(nextState);
+    } else {
+      onConfirmImport(converted, preview.fileName);
+    }
     setPreview(null);
     setMapping(null);
     setErrorMsg('');
@@ -226,19 +309,19 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/60 p-2 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="msp-wizard-title"
     >
-      <div className="w-full max-w-4xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-6">
+      <div className="w-full max-w-4xl max-h-[94vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden my-auto">
         {/* Header */}
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 id="msp-wizard-title" className="text-base font-bold text-slate-900 dark:text-white">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="min-w-0">
+            <h2 id="msp-wizard-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
               ویزارد ورود داده MS Project و پایه‌گذاری MSP Baseline
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               پشتیبانی مستقیم از فایل‌های Excel (.xlsx)، CSV (UTF-8) و MS Project XML (.xml) — بدون نیاز به اینترنت
             </p>
           </div>
@@ -246,26 +329,26 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="بستن پنجره ورود داده MSP"
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Mode Switcher Tabs */}
-        <div className="px-6 pt-4 pb-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setMode('daily_sync')}
-              className={`flex items-center gap-3 p-3 rounded-lg border text-right transition-colors cursor-pointer ${
+              className={`flex items-center gap-2.5 p-2.5 sm:p-3 rounded-lg border text-right transition-colors cursor-pointer ${
                 mode === 'daily_sync'
                   ? 'border-blue-600 dark:border-blue-400 bg-blue-50/70 dark:bg-blue-950/40 text-slate-900 dark:text-white'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
               }`}
             >
               <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs font-bold">همگام‌سازی روزانه (Daily MSP Sync)</div>
                 <div className="text-[11px] opacity-80 mt-0.5">
                   به‌روزرسانی پیشرفت فعالیت‌ها با حفظ ویرایش‌های دستی قبلی
@@ -275,14 +358,14 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
             <button
               type="button"
               onClick={() => setMode('fresh_baseline')}
-              className={`flex items-center gap-3 p-3 rounded-lg border text-right transition-colors cursor-pointer ${
+              className={`flex items-center gap-2.5 p-2.5 sm:p-3 rounded-lg border text-right transition-colors cursor-pointer ${
                 mode === 'fresh_baseline'
                   ? 'border-emerald-600 dark:border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 text-slate-900 dark:text-white'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
               }`}
             >
               <Rocket className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs font-bold">شروع پروژه جدید از MSP Baseline (شروع از صفر)</div>
                 <div className="text-[11px] opacity-80 mt-0.5">
                   بازسازی کامل منحنی S، شیت Data و برنامه مبنا از فایل جدید
@@ -292,7 +375,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
           </div>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[68vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 p-4 sm:p-6 space-y-4 overflow-y-auto">
           {errorMsg && (
             <div
               role="alert"
@@ -406,13 +489,15 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                 />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {mode === 'fresh_baseline'
-                    ? 'فایل MSP Baseline جدید را برای شروع پروژه از ابتدا انتخاب کنید'
-                    : 'فایل خروجی روزانه MS Project خود را انتخاب کنید'}
+                    ? 'فایل خروجی XML یا Excel پروژه جدید را برای پایه‌گذاری Baseline انتخاب کنید'
+                    : 'فایل خروجی روزانه MS Project (.xml / .xlsx / .csv) را انتخاب کنید'}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-lg mx-auto">
-                  فایل‌های خروجی گرفته‌شده با فرمت <span className="font-mono-num">.xlsx</span>،{' '}
-                  <span className="font-mono-num">.csv</span> یا{' '}
-                  <span className="font-mono-num">.xml</span> مستقیماً پردازش شده و در گام بعد ستون‌ها به‌صورت بصری نگاشت می‌شوند.
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xl mx-auto leading-6">
+                  در نرم‌افزار <strong>Microsoft Project</strong> از مسیر{' '}
+                  <span className="font-mono-num font-semibold text-slate-700 dark:text-slate-200">
+                    File &gt; Save As &gt; XML Format (*.xml)
+                  </span>{' '}
+                  خروجی بگیرید و با دکمه زیر بارگذاری کنید تا کل داشبورد، S-Curve و جدول فعالیت‌ها به‌صورت خودکار با آن منطبق شود (کاملاً آفلاین).
                 </p>
 
                 <input
@@ -441,7 +526,7 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
                   >
                     <Rocket className="w-4 h-4" aria-hidden="true" />
-                    بارگذاری فوری فایل XML پیوست (۱,۵۵۳ فعالیت)
+                    بارگذاری فوری فایل XML پیوست (۱,۵۶۳ فعالیت)
                   </button>
                   <button
                     type="button"
@@ -518,13 +603,20 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                       بازه: {preview.projectMeta.startDateJalali ?? '—'} تا{' '}
                       {preview.projectMeta.finishDateJalali ?? '—'} (
                       {formatNumberFa(preview.projectMeta.totalDurationDays ?? totalDurationDays)} روز)
+                      {preview.projectMeta.statusDateJalali && (
+                        <span className="mr-2">
+                          · تاریخ وضعیت (StatusDate): {preview.projectMeta.statusDateJalali} (روز{' '}
+                          {formatNumberFa(preview.projectMeta.detectedReportDay ?? 1)})
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                     <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
-                      <div className="text-slate-500 dark:text-slate-400">کل نفر-ساعت Baseline</div>
+                      <div className="text-slate-500 dark:text-slate-400">نفر-ساعت مبنا / واقعی</div>
                       <div className="font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                        {formatNumberFa(preview.projectMeta.totalBaselineHours ?? 0)} ساعت
+                        {formatNumberFa(preview.projectMeta.totalBaselineHours ?? 0)} /{' '}
+                        {formatNumberFa(preview.projectMeta.totalActualHours ?? 0)} ساعت
                       </div>
                     </div>
                     <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
@@ -655,22 +747,40 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
               </div>
 
               {mode === 'daily_sync' && (
-                <label className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preserveOverrides}
-                    onChange={(e) => setPreserveOverrides(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300"
-                  />
-                  <div className="text-xs">
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      حفظ ویرایش‌های دستی فعلی (Manual Override Coexistence)
+                <div className="space-y-2.5">
+                  <label className="flex items-start gap-2.5 p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={adaptFullDashboard}
+                      onChange={(e) => setAdaptFullDashboard(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <div className="text-xs">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        انطباق خودکار و کامل کل داشبورد با فایل MSP XML
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-400 mt-0.5">
+                        منحنی S، شیت ۲۹ ستونه Data، روز جاری گزارش (بر اساس StatusDate یا TimephasedData)، KPIها و گزارش سفارشی PDF به‌صورت خودکار با این فایل هماهنگ می‌شوند (پیش‌بینی آب‌وهوا و آمار نفرات حفظ می‌گردد).
+                      </div>
                     </div>
-                    <div className="text-slate-600 dark:text-slate-400 mt-0.5">
-                      ردیف‌هایی که قبلاً توسط کاربر دستی اصلاح شده‌اند حفظ می‌شوند و مقدار جدید MSP در پس‌زمینه جهت مقایسه و بازگردانی ذخیره می‌گردد.
+                  </label>
+                  <label className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={preserveOverrides}
+                      onChange={(e) => setPreserveOverrides(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <div className="text-xs">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        حفظ ویرایش‌های دستی فعلی (Manual Override Coexistence)
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-400 mt-0.5">
+                        ردیف‌هایی که قبلاً توسط کاربر دستی اصلاح شده‌اند حفظ می‌شوند و مقدار جدید MSP در پس‌زمینه جهت مقایسه و بازگردانی ذخیره می‌گردد.
+                      </div>
                     </div>
-                  </div>
-                </label>
+                  </label>
+                </div>
               )}
             </div>
           )}

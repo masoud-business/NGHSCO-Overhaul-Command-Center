@@ -228,7 +228,15 @@ export const AiAnalysisHub: React.FC<AiAnalysisHubProps> = ({
     };
   }, [state, filters]);
 
+  const isPortableOfflineFile =
+    typeof window !== 'undefined' && window.location.protocol === 'file:';
+
   const reloadProviders = async () => {
+    if (isPortableOfflineFile) {
+      setProviders([]);
+      setLoadingProviders(false);
+      return;
+    }
     setLoadingProviders(true);
     try {
       const res = await fetch('/api/ai/providers');
@@ -265,6 +273,10 @@ export const AiAnalysisHub: React.FC<AiAnalysisHubProps> = ({
   };
 
   const handleRunAi = async () => {
+    if (isPortableOfflineFile) {
+      handleRunOfflineAudit();
+      return;
+    }
     setRunningAi(true);
     setErrorMsg(null);
     setAppliedNote(false);

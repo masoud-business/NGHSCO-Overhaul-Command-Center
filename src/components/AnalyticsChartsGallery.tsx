@@ -71,8 +71,8 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
   const galleryRef = useRef<HTMLDivElement>(null);
 
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(state.dataSheetRows),
-    [state.dataSheetRows]
+    () => computeDataSheetSnapshot(state.dataSheetRows, filters.reportDay),
+    [state.dataSheetRows, filters.reportDay]
   );
 
   const gridColor = isDark ? '#1E293B' : '#E2E8F0';
@@ -232,7 +232,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 </p>
               </div>
               <div className="h-[270px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <ComposedChart data={sCurve} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                     <XAxis
@@ -306,7 +306,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 </p>
               </div>
               <div className="h-[270px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <ComposedChart data={dsTrendData} margin={{ top: 10, right: 12, left: 4, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                     <XAxis dataKey="dayLabel" tick={{ fontSize: 10, fill: axisColor }} />
@@ -361,7 +361,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                       className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 flex flex-col items-center bg-slate-50/50 dark:bg-slate-950/30"
                     >
                       <div className="relative w-24 h-24">
-                        <ResponsiveContainer width="100%" height="100%">
+                        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={88}>
                           <PieChart>
                             <Pie
                               data={donutSeries}
@@ -412,7 +412,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                     </p>
                   </div>
                   <div className="h-[220px] w-full" dir="ltr">
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                       <PieChart>
                         <Pie
                           data={dsSnap.areaPie}
@@ -459,7 +459,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 </p>
               </div>
               <div className="h-[245px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <RadarChart data={radarData}>
                     <PolarGrid stroke={gridColor} />
                     <PolarAngleAxis dataKey="axis" tick={{ fontSize: 10, fill: axisColor }} />
@@ -501,7 +501,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 مقادیر منفی (قرمز) بیانگر عقب‌ماندگی نفر-ساعت و مقادیر مثبت (سبز) بیانگر پیشروی است
               </p>
               <div className="h-[250px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <BarChart
                     data={divergingVarianceData}
                     layout="vertical"
@@ -544,7 +544,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 مقایسه حجم کار انجام‌شده روزانه در برابر ظرفیت برنامه‌ریزی‌شده
               </p>
               <div className="h-[250px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <BarChart data={burnRateData} margin={{ top: 5, right: 12, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                     <XAxis dataKey="dayLabel" tick={{ fontSize: 10, fill: axisColor }} />
@@ -579,46 +579,60 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 اولویت‌بندی گلوگاه‌ها بر اساس بیشترین ساعات تاثیر بر برنامه زمان‌بندی
               </p>
               <div className="h-[250px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={pareto} margin={{ top: 10, right: 12, left: 0, bottom: 25 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
-                    <XAxis
-                      dataKey="category"
-                      tick={{ fontSize: 9.5, fill: axisColor }}
-                      interval={0}
-                      angle={-15}
-                      textAnchor="end"
-                    />
-                    <YAxis yAxisId="left" tick={{ fontSize: 10, fill: axisColor }} />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      domain={[0, 100]}
-                      tick={{ fontSize: 10, fill: axisColor }}
-                      tickFormatter={(v) => `${v}%`}
-                    />
-                    <Tooltip contentStyle={tooltipStyle} />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="impactHours"
-                      name="ساعات تاخیر"
-                      fill="#E11D48"
-                      radius={[4, 4, 0, 0]}
-                      barSize={26}
-                      isAnimationActive={chartAnimations}
-                    />
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey="cumulativePct"
-                      name="درصد تجمعی پارتو"
-                      stroke="#0F172A"
-                      strokeWidth={2.5}
-                      dot={{ r: 3 }}
-                      isAnimationActive={chartAnimations}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
+                {pareto.length === 0 ? (
+                  <div
+                    dir="rtl"
+                    className="h-full w-full flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/30 p-4 text-center"
+                  >
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      هنوز مورد تاخیری ثبت نشده است
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      با ثبت علل تاخیر در تب «پارتو و مصوبات»، تحلیل ۸۰/۲۰ به‌صورت خودکار نمایش داده می‌شود.
+                    </p>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
+                    <ComposedChart data={pareto} margin={{ top: 10, right: 12, left: 0, bottom: 25 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
+                      <XAxis
+                        dataKey="category"
+                        tick={{ fontSize: 9.5, fill: axisColor }}
+                        interval={0}
+                        angle={-15}
+                        textAnchor="end"
+                      />
+                      <YAxis yAxisId="left" tick={{ fontSize: 10, fill: axisColor }} />
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        domain={[0, 100]}
+                        tick={{ fontSize: 10, fill: axisColor }}
+                        tickFormatter={(v) => `${v}%`}
+                      />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Bar
+                        yAxisId="left"
+                        dataKey="impactHours"
+                        name="ساعات تاخیر"
+                        fill="#E11D48"
+                        radius={[4, 4, 0, 0]}
+                        barSize={26}
+                        isAnimationActive={chartAnimations}
+                      />
+                      <Line
+                        yAxisId="right"
+                        type="monotone"
+                        dataKey="cumulativePct"
+                        name="درصد تجمعی پارتو"
+                        stroke="#0F172A"
+                        strokeWidth={2.5}
+                        dot={{ r: 3 }}
+                        isAnimationActive={chartAnimations}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                )}
               </div>
             </section>
 
@@ -631,7 +645,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 نسبت ساعات کار موثر ثبت‌شده به ازای هر نفر-روز در سایت
               </p>
               <div className="h-[250px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={110}>
                   <ComposedChart data={productivity} margin={{ top: 10, right: 12, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                     <XAxis

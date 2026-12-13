@@ -558,16 +558,58 @@ async function createServer() {
     res.json(buildDeterministicNeyrizForecast(startJalali, totalDays));
   });
 
+  let portableBuildPromise: Promise<void> | null = null;
+
+  const getNewestSourceMtime = (dirPath: string): number => {
+    let newest = 0;
+    if (!fs.existsSync(dirPath)) return newest;
+    const stat = fs.statSync(dirPath);
+    if (!stat.isDirectory()) return stat.mtimeMs;
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-portable') {
+        continue;
+      }
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        newest = Math.max(newest, getNewestSourceMtime(full));
+      } else {
+        newest = Math.max(newest, fs.statSync(full).mtimeMs);
+      }
+    }
+    return newest;
+  };
+
   // Self-contained single-file portable offline desktop bundle (zero IT installation required)
   app.get('/api/portable-app', async (_req, res) => {
     try {
       const portableHtml = path.resolve(__dirname, 'dist-portable', 'index.html');
-      if (!fs.existsSync(portableHtml)) {
-        const { build } = await import('vite');
-        await build({
-          configFile: path.resolve(__dirname, 'vite.config.portable.ts'),
-          logLevel: 'silent',
-        });
+      const portableMtime = fs.existsSync(portableHtml) ? fs.statSync(portableHtml).mtimeMs : 0;
+      const latestSourceMtime = Math.max(
+        getNewestSourceMtime(path.resolve(__dirname, 'src')),
+        getNewestSourceMtime(path.resolve(__dirname, 'index.html')),
+        getNewestSourceMtime(path.resolve(__dirname, 'vite.config.portable.ts')),
+        getNewestSourceMtime(path.resolve(__dirname, 'package.json'))
+      );
+
+      if (!portableMtime || (!isProduction && latestSourceMtime > portableMtime)) {
+        if (!portableBuildPromise) {
+          portableBuildPromise = (async () => {
+            const prevNodeEnv = process.env.NODE_ENV;
+            process.env.NODE_ENV = 'production';
+            try {
+              const { build } = await import('vite');
+              await build({
+                configFile: path.resolve(__dirname, 'vite.config.portable.ts'),
+                mode: 'production',
+                logLevel: 'silent',
+              });
+            } finally {
+              process.env.NODE_ENV = prevNodeEnv;
+              portableBuildPromise = null;
+            }
+          })();
+        }
+        await portableBuildPromise;
       }
       if (!fs.existsSync(portableHtml)) {
         res.status(503).json({
@@ -576,6 +618,7 @@ async function createServer() {
         return;
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader(
         'Content-Disposition',
         'attachment; filename="NGHSCO-Overhaul-Command-Center-Offline.html"'

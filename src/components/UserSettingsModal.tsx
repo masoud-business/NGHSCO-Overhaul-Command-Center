@@ -94,6 +94,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const [copiedEnv, setCopiedEnv] = useState(false);
 
   const fetchServerProviders = async () => {
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      setProviders([]);
+      setLoadingProviders(false);
+      return;
+    }
     setLoadingProviders(true);
     try {
       const res = await fetch('/api/ai/providers');

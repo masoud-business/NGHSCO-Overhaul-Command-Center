@@ -271,7 +271,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
           <input
             ref={templateUploadRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xls,.csv"
             onChange={handleUploadTemplate}
             className="hidden"
           />
@@ -549,6 +549,9 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             <option value="Operations">بهره‌برداری</option>
             <option value="HSE">HSE</option>
             <option value="Planning">برنامه‌ریزی</option>
+            <option value="Management">مدیریت</option>
+            <option value="Technical">فنی / بازرسی</option>
+            <option value="General Services">خدمات عمومی</option>
           </select>
           <select
             value={newSup.area}
@@ -638,6 +641,9 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                       <option value="Operations">Operations</option>
                       <option value="HSE">HSE</option>
                       <option value="Planning">Planning</option>
+                      <option value="Management">Management</option>
+                      <option value="Technical">Technical</option>
+                      <option value="General Services">General Services</option>
                     </select>
                   </td>
                   <td className="p-1.5">
@@ -669,6 +675,8 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                       <option value="روزکار">روزکار</option>
                       <option value="شیفت A">شیفت A</option>
                       <option value="شیفت B">شیفت B</option>
+                      <option value="شیفت C">شیفت C</option>
+                      <option value="شیفت D">شیفت D</option>
                       <option value="شب‌کار">شب‌کار</option>
                       <option value="مقیم ۲۴ ساعته">مقیم ۲۴ ساعته</option>
                     </select>

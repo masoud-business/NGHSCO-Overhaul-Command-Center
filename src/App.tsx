@@ -4,6 +4,7 @@ import {
   BarChart3,
   Cpu,
   FileSpreadsheet,
+  FileText,
   FolderCog,
   GitBranch,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import { createInitialProjectState } from './data/seedData';
 import { ATTACHED_EXCEL_DATA_SHEET } from './data/realDataSheet';
 import type {
   CoordinationStage,
+  CustomReportConfig,
   DailyAchievement,
   DailyDataSheetRow,
   DailyProgressRecord,
@@ -68,9 +70,11 @@ import {
   fetchNeyrizWeatherForecast,
   type NeyrizWeatherPayload,
 } from './utils/weatherForecast';
+import { parseContractorAttendanceCsv } from './utils/manpowerCsv';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ExecutiveOverview } from './components/ExecutiveOverview';
+import { CustomExecutiveReport } from './components/CustomExecutiveReport';
 import { AnalyticsChartsGallery } from './components/AnalyticsChartsGallery';
 import { MatrixAnalytics } from './components/MatrixAnalytics';
 import { DataSheetEditor } from './components/DataSheetEditor';
@@ -83,6 +87,11 @@ import { AiAnalysisHub } from './components/AiAnalysisHub';
 import { PrintExportStudio } from './components/PrintExportStudio';
 import { MspImportModal, type MspWizardMode } from './components/MspImportModal';
 import { UserSettingsModal, type SettingsModalTab } from './components/UserSettingsModal';
+import { BrandLogo } from './components/BrandLogo';
+import {
+  DigitalSignatureCorner,
+  DigitalSignatureMark,
+} from './components/DigitalSignatureBadge';
 
 interface NavItemDef {
   id: NavTab;
@@ -100,9 +109,10 @@ const NAV_GROUPS: Array<{ id: NavItemDef['group']; title: string }> = [
 
 const NAV_ITEMS: NavItemDef[] = [
   { id: 'executive', group: 'analytics', label: 'اتاق فرمان مدیریتی', shortDesc: 'KPIها، دونات و S-Curve', icon: LayoutDashboard },
+  { id: 'custom_report', group: 'analytics', label: 'گزارش روزانه سفارشی (PDF)', shortDesc: 'قالب استاندارد قابل ویرایش', icon: FileText },
   { id: 'charts', group: 'analytics', label: 'گالری چارت‌ها و تحلیل بصری', shortDesc: '۸ نمودار زنده مدیریتی', icon: PieChartIcon },
   { id: 'matrix', group: 'analytics', label: 'ماتریس گرایش و ناحیه', shortDesc: 'رادار، واگرایی و Heatmap', icon: BarChart3 },
-  { id: 'coordination', group: 'analytics', label: 'پرمیت، تحویل و آب‌وهوای سایت', shortDesc: 'هواشناسی نی‌ریز، PTW و MC', icon: Workflow },
+  { id: 'coordination', group: 'analytics', label: 'تحویل بین‌واحدی و آب‌وهوای سایت', shortDesc: 'هواشناسی نی‌ریز و گیت‌های MC', icon: Workflow },
   { id: 'setup', group: 'operations', label: 'پایه‌گذاری، ناظران و فایل خام', shortDesc: 'MSP Baseline و متغیرها', icon: FolderCog },
   { id: 'datasheet', group: 'operations', label: 'ثبت و ویرایش شیت Data', shortDesc: '۲۹ ستون اکسل روزانه', icon: Table2 },
   { id: 'critical', group: 'operations', label: 'مسیر بحرانی و MSP', shortDesc: 'ویرایش دستی فعالیت‌ها', icon: GitBranch },
@@ -222,7 +232,7 @@ export default function App() {
       ...prev,
       dataSheetRows: ATTACHED_EXCEL_DATA_SHEET.map((r) => ({ ...r })),
     }));
-    showNotice('شیت Data به مقادیر اصلی فایل اکسل پیوست (Overhaul_1405-_Daily_Report.xlsx) بازنشانی شد.');
+    showNotice('شیت Data به مقادیر اصلی فایل پیوست (Overhaul_1405_09_21.xml) بازنشانی شد.');
   };
 
   const handleUpdateCoordinationStages = (stages: CoordinationStage[]) => {
@@ -319,6 +329,16 @@ export default function App() {
     );
   };
 
+  const handleConfirmFullMspSync = (nextState: OverhaulProjectState) => {
+    const cleanTasks = deduplicateTasks(nextState.tasks);
+    const finalized: OverhaulProjectState = { ...nextState, tasks: cleanTasks };
+    setProjectState(finalized);
+    setFilters((f) => ({ ...f, reportDay: finalized.currentReportDay }));
+    showNotice(
+      `کل داشبورد (${formatNumberFa(cleanTasks.length)} فعالیت، S-Curve و شیت Data) با فایل «${finalized.mspFileName}» تا روز ${toPersianDigits(finalized.currentReportDay)} همگام‌سازی شد.`
+    );
+  };
+
   const handleConfirmFreshBaseline = (freshState: OverhaulProjectState) => {
     setProjectState(freshState);
     setFilters({
@@ -361,6 +381,70 @@ export default function App() {
             }
       ),
     }));
+  };
+
+  const handleImportManpowerCsv = async (file: File) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const projectDates = projectState.dailyProgress.map((d) => ({
+        day: d.day,
+        dateJalali: d.dateJalali,
+      }));
+      const parsed = parseContractorAttendanceCsv(buf, projectDates);
+      setProjectState((prev) => {
+        const prevByDay = new Map(prev.manpowerLogs.map((l) => [l.day, l]));
+        const parsedDays = new Set(parsed.logs.map((l) => l.day));
+        const mergedParsed = parsed.logs.map((pl) => {
+          const existing = prevByDay.get(pl.day);
+          if (!existing) return pl;
+          const prevHrsMap = new Map(
+            existing.entries.map((e) => [e.contractorId, e.loggedManHours])
+          );
+          return {
+            ...pl,
+            entries: pl.entries.map((e) => ({
+              ...e,
+              loggedManHours: prevHrsMap.get(e.contractorId) ?? e.loggedManHours,
+            })),
+          };
+        });
+        const untouchedDays = prev.manpowerLogs.filter((l) => !parsedDays.has(l.day));
+        const combined = [...untouchedDays, ...mergedParsed].sort((a, b) => a.day - b.day);
+        return {
+          ...prev,
+          manpowerLogs: combined,
+        };
+      });
+      showNotice(
+        `آمار ${formatNumberFa(parsed.contractors.length)} پیمانکار و واحد سازمانی در ${formatNumberFa(parsed.logs.length)} روز از فایل «${file.name}» بارگذاری شد.`
+      );
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : 'خطا در خواندن فایل آمار نیروی انسانی.'
+      );
+    }
+  };
+
+  const handleAutoFillManHours = (day: number) => {
+    setProjectState((prev) => ({
+      ...prev,
+      manpowerLogs: prev.manpowerLogs.map((log) =>
+        log.day !== day
+          ? log
+          : {
+              ...log,
+              entries: log.entries.map((entry) => ({
+                ...entry,
+                loggedManHours: Math.round(entry.actualHeadcount * 8.5),
+              })),
+            }
+      ),
+    }));
+    showNotice(`نفر-ساعت روز ${toPersianDigits(day)} بر اساس ۸.۵ ساعت به‌ازای هر نفر محاسبه شد.`);
+  };
+
+  const handleUpdateCustomReportConfig = (nextConfig: CustomReportConfig) => {
+    setProjectState((prev) => ({ ...prev, customReportConfig: nextConfig }));
   };
 
   const handleAddAchievement = (ach: DailyAchievement) => {
@@ -517,12 +601,15 @@ export default function App() {
       {/* Desktop Sidebar Navigation (RTL right-hand rail) */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-68 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
         {/* Brand Block */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
-            NGHSCO Command
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed truncate">
-            {projectState.plantUnit}
+        <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+          <BrandLogo imgClassName="h-9 w-auto object-contain" framed />
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              NGHSCO Command
+            </div>
+            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug truncate">
+              {projectState.plantUnit}
+            </div>
           </div>
         </div>
 
@@ -557,8 +644,11 @@ export default function App() {
             aria-hidden="true"
           />
           <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col border-l border-slate-200 dark:border-slate-800">
-            <div className="flex items-center justify-between px-4 py-4 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-sm font-extrabold">NGHSCO Command</span>
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BrandLogo imgClassName="h-7 w-auto object-contain" framed />
+                <span className="text-sm font-extrabold truncate">NGHSCO Command</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -579,7 +669,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
         <header className="no-print sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -588,6 +678,11 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            <BrandLogo
+              imgClassName="h-7 w-auto object-contain"
+              framed
+              className="lg:hidden"
+            />
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap truncate max-w-[220px]">
                 {projectState.projectName}
@@ -631,10 +726,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => openMspModal('daily_sync')}
+              title="بارگذاری فایل خروجی MS Project (.xml / .xlsx / .csv) برای همگام‌سازی روزانه یا شروع پروژه جدید"
               className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              ورود MSP / Baseline
+              بارگذاری XML / اکسل MSP
             </button>
           </div>
         </header>
@@ -771,6 +867,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'custom_report' && (
+            <CustomExecutiveReport
+              state={projectState}
+              filters={filters}
+              onUpdateConfig={handleUpdateCustomReportConfig}
+              onOpenMspImport={() => openMspModal('daily_sync')}
+              onNotify={showNotice}
+            />
+          )}
+
           {activeTab === 'charts' && (
             <AnalyticsChartsGallery
               state={projectState}
@@ -848,6 +954,7 @@ export default function App() {
               onDeleteTask={handleDeleteTask}
               onAddAchievement={handleAddAchievement}
               onDeleteAchievement={handleDeleteAchievement}
+              onOpenMspImport={() => openMspModal('daily_sync')}
             />
           )}
 
@@ -860,6 +967,8 @@ export default function App() {
               isDark={isDark}
               chartAnimations={preferences.chartAnimations}
               onUpdateAttendance={handleUpdateAttendance}
+              onImportManpowerCsv={handleImportManpowerCsv}
+              onAutoFillManHours={handleAutoFillManHours}
             />
           )}
 
@@ -920,6 +1029,21 @@ export default function App() {
             />
           )}
         </main>
+
+        {/* Quiet Standard Platform Attribution Footer */}
+        <footer className="no-print border-t border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 py-3 mt-4 max-w-[1440px] w-full mx-auto flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo imgClassName="h-6 w-auto object-contain" framed />
+            <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · سامانه یکپارچه مدیریت تعمیرات اساسی PERED</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span>طراحی و مهندسی سامانه:</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-200" dir="ltr">
+              Masoud A.
+            </span>
+            <DigitalSignatureMark size={22} variant="auto" />
+          </div>
+        </footer>
       </div>
 
       {/* MSP Import & Baseline Fresh Start Wizard Modal */}
@@ -929,6 +1053,7 @@ export default function App() {
         projectState={projectState}
         onClose={() => setIsMspModalOpen(false)}
         onConfirmImport={handleConfirmMspImport}
+        onConfirmFullSync={handleConfirmFullMspSync}
         onConfirmFreshBaseline={handleConfirmFreshBaseline}
       />
 
@@ -941,6 +1066,7 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
       />
 
+      <DigitalSignatureCorner />
       <OfflineIndicator />
     </div>
   );

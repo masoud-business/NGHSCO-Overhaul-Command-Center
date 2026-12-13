@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createInitialProjectState, SEED_TASKS } from '../data/seedData';
+import { createInitialProjectState } from '../data/seedData';
+import { hydrateAttachedXmlTasks } from '../data/attachedXmlBaseline';
 import { ATTACHED_EXCEL_DATA_SHEET } from '../data/realDataSheet';
 import {
   buildOfflineStoAuditReport,
@@ -24,50 +25,73 @@ import {
   suggestColumnMapping,
 } from './mspParser';
 import {
+  adaptDashboardFromMspXml,
+  advanceJalaliDate,
   applyDualStartDatesToState,
   buildFreshProjectFromMspBaseline,
 } from './baselineBuilder';
 import { deduplicateTasks } from './storage';
+import { parseMasterRawInputWorkbookBuffer } from './rawTemplateWorkbook';
+import { parseContractorAttendanceCsv } from './manpowerCsv';
+import { createDefaultCustomReportConfig } from '../data/customReportSeed';
 import {
   applyWeatherForecastToState,
   buildDeterministicNeyrizForecast,
+  gregorianIsoToJalali,
   jalaliToGregorianIso,
 } from './weatherForecast';
 
-test('default initial state uses attached Overhaul_1405_09_18.2BASELINE0.xml (30,021 hrs, 1,553 tasks, 22 days, 24 resources)', () => {
+test('default initial state uses real Overhaul_1405_09_21.xml and CSV supervisors (30,296 hrs, 1,563 tasks, 21 days, Day 3 = 1,097 hrs, 72 supervisors, 24 contractors)', () => {
   const state = createInitialProjectState();
   const totalBaseline = state.tasks.reduce((sum, t) => sum + t.baselineWork, 0);
-  assert.equal(totalBaseline, 30021);
-  assert.equal(state.tasks.length, 1553);
-  assert.equal(state.totalDurationDays, 22);
+  const totalActual = state.tasks.reduce((sum, t) => sum + t.actualWork, 0);
+  assert.equal(totalBaseline, 30296);
+  assert.equal(totalActual, 1097);
+  assert.equal(state.tasks.length, 1563);
+  assert.equal(state.totalDurationDays, 21);
+  assert.equal(state.currentReportDay, 3);
   assert.equal(state.chartStartDateJalali, '1405/09/18');
-  assert.equal(state.startDateJalali, '1405/09/20');
-  assert.equal(state.dailyProgress.length, 22);
+  assert.equal(state.startDateJalali, '1405/09/18');
+  assert.equal(state.dailyProgress.length, 21);
   assert.equal(state.dailyProgress[0].dateJalali, '1405/09/18');
-  assert.equal(state.dailyProgress[21].dateJalali, '1405/10/09');
-  assert.equal(state.dailyProgress[0].baselineCumPct, 0);
-  assert.equal(state.dailyProgress[1].baselineCumPct, 0);
-  assert.equal(state.dailyProgress[21].baselineCumPct, 100);
-  assert.equal(state.manpowerLogs[0].entries.length, 24);
-  assert.equal(state.supervisors.length, 8);
+  assert.equal(state.dailyProgress[2].dateJalali, '1405/09/20');
+  assert.equal(state.dailyProgress[20].dateJalali, '1405/10/08');
+  assert.equal(state.dailyProgress[20].baselineCumPct, 100);
+  assert.equal(state.manpowerLogs.length, 5);
+  assert.equal(state.manpowerLogs[0].entries.length, 36);
+  const day3Sum = state.manpowerLogs
+    .find((l) => l.day === 3)!
+    .entries.reduce((s, e) => s + e.actualHeadcount, 0);
+  const day5Sum = state.manpowerLogs
+    .find((l) => l.day === 5)!
+    .entries.reduce((s, e) => s + e.actualHeadcount, 0);
+  assert.equal(day3Sum, 402);
+  assert.equal(day5Sum, 537);
+  assert.equal(state.supervisors.length, 72);
+  assert.equal(state.issues.length, 0);
+  assert.equal(state.directives.length, 0);
+  assert.ok(state.overhaulManager.includes('هادی اعمالی'));
+  assert.ok(state.planningLead.includes('علی تاج بخش'));
+  assert.ok(state.hseLead.includes('امین محب ایران'));
 });
 
-test('executive KPIs and S-Curve accurately compute metrics on default XML baseline & manual task edits', () => {
+test('executive KPIs and S-Curve accurately compute Day 3 metrics on real XML baseline & manual task edits', () => {
   const state = createInitialProjectState();
   const kpisBefore = computeExecutiveKpis(state, {
-    reportDay: 1,
+    reportDay: 3,
     discipline: 'ALL',
     area: 'ALL',
   });
 
-  assert.equal(kpisBefore.totalBaselineHours, 30021);
-  assert.equal(kpisBefore.totalTaskCount, 1553);
-  assert.equal(kpisBefore.spi, 1);
-  assert.equal(kpisBefore.forecastFinishDay, 22);
-  assert.equal(kpisBefore.forecastDelayDays, 0);
+  assert.equal(kpisBefore.totalBaselineHours, 30296);
+  assert.equal(kpisBefore.totalActualHours, 1097);
+  assert.equal(kpisBefore.totalTaskCount, 1563);
+  assert.equal(kpisBefore.actualProgressPct, 3.7);
+  assert.equal(kpisBefore.plannedProgressPct, 4.7);
+  assert.equal(kpisBefore.criticalTaskCount, 10);
 
-  // Manual task completion on task 0 updates KPIs dynamically
-  const idxWithHours = state.tasks.findIndex((t) => t.baselineWork >= 50);
+  // Manual task completion on a pending task updates KPIs dynamically
+  const idxWithHours = state.tasks.findIndex((t) => t.baselineWork >= 50 && t.percentComplete === 0);
   assert.ok(idxWithHours >= 0);
   state.tasks[idxWithHours] = {
     ...state.tasks[idxWithHours],
@@ -78,26 +102,24 @@ test('executive KPIs and S-Curve accurately compute metrics on default XML basel
   };
 
   const kpisAfter = computeExecutiveKpis(state, {
-    reportDay: 1,
+    reportDay: 3,
     discipline: 'ALL',
     area: 'ALL',
   });
   assert.ok(kpisAfter.actualProgressPct > kpisBefore.actualProgressPct);
   assert.equal(kpisAfter.manualOverrideCount, 1);
 
-  const scurve = computeSCurveSeries(state, { reportDay: 1, discipline: 'ALL', area: 'ALL' });
-  assert.equal(scurve.length, 22);
-  assert.equal(scurve[0].baselinePct, 0);
-  assert.equal(scurve[1].baselinePct, 0);
-  assert.ok(scurve[2].baselinePct > 0);
-  assert.equal(scurve[21].baselinePct, 100);
+  const scurve = computeSCurveSeries(state, { reportDay: 3, discipline: 'ALL', area: 'ALL' });
+  assert.equal(scurve.length, 21);
+  assert.ok(scurve[0].baselinePct > 0);
+  assert.equal(scurve[20].baselinePct, 100);
 });
 
 test('global discipline & area filters dynamically narrow KPIs and 4x3 Heatmap covers breakdown', () => {
   const state = createInitialProjectState();
-  const allKpis = computeExecutiveKpis(state, { reportDay: 1, discipline: 'ALL', area: 'ALL' });
+  const allKpis = computeExecutiveKpis(state, { reportDay: 3, discipline: 'ALL', area: 'ALL' });
   const mechCoreKpis = computeExecutiveKpis(state, {
-    reportDay: 1,
+    reportDay: 3,
     discipline: 'Mechanical',
     area: 'Core',
   });
@@ -105,22 +127,22 @@ test('global discipline & area filters dynamically narrow KPIs and 4x3 Heatmap c
   assert.ok(mechCoreKpis.totalBaselineHours > 0);
   assert.ok(mechCoreKpis.totalBaselineHours < allKpis.totalBaselineHours);
 
-  const filters = { reportDay: 1, discipline: 'ALL' as const, area: 'ALL' as const };
+  const filters = { reportDay: 3, discipline: 'ALL' as const, area: 'ALL' as const };
   const heatmap = computeHeatmapMatrix(state, filters);
   assert.equal(heatmap.length, 12);
   const heatmapSum = heatmap.reduce((s, c) => s + c.baselineHours, 0);
-  assert.equal(heatmapSum, 30021);
+  assert.equal(heatmapSum, 30296);
 
   const discs = computeDisciplineBreakdown(state, filters);
   const areas = computeAreaBreakdown(state, filters);
   assert.equal(discs.length, 4);
   assert.equal(areas.length, 3);
-  assert.equal(discs.reduce((s, d) => s + d.baselineHours, 0), 30021);
-  assert.equal(areas.reduce((s, a) => s + a.baselineHours, 0), 30021);
+  assert.equal(discs.reduce((s, d) => s + d.baselineHours, 0), 30296);
+  assert.equal(areas.reduce((s, a) => s + a.baselineHours, 0), 30296);
 
   const prod = computeManpowerProductivity(state.manpowerLogs, 'ALL');
-  assert.equal(prod.length, 1);
-  assert.equal(Object.keys(prod[0].byContractor).length, 24);
+  assert.equal(prod.length, 5);
+  assert.equal(Object.keys(prod[0].byContractor).length, 36);
 });
 
 test('MSP parser handles ISO-8601 duration, CSV round-trip, XML tasks, and manual override preservation', () => {
@@ -128,13 +150,13 @@ test('MSP parser handles ISO-8601 duration, CSV round-trip, XML tasks, and manua
   assert.equal(parseWorkHours('3,850 hrs'), 3850);
   assert.equal(parseWorkHours('۲۴۲۰ ساعت'), 2420);
 
-  const legacyTasks = SEED_TASKS.map((t) => ({ ...t, overriddenFields: [...t.overriddenFields] }));
-  assert.equal(legacyTasks.length, 24);
-  legacyTasks[0].percentComplete = 88;
-  legacyTasks[0].isManualOverride = true;
-  legacyTasks[0].overriddenFields = ['percentComplete'];
+  const sampleTasks = hydrateAttachedXmlTasks().slice(0, 24);
+  assert.equal(sampleTasks.length, 24);
+  sampleTasks[0].percentComplete = 88;
+  sampleTasks[0].isManualOverride = true;
+  sampleTasks[0].overriddenFields = ['percentComplete'];
 
-  const csv = buildSampleMspCsvString(legacyTasks);
+  const csv = buildSampleMspCsvString(sampleTasks);
   const preview = parseCsvText(csv, 'test_msp.csv');
   assert.equal(preview.rawRows.length, 24);
   assert.equal(preview.suggestedMapping.taskName, 'Task Name');
@@ -143,7 +165,7 @@ test('MSP parser handles ISO-8601 duration, CSV round-trip, XML tasks, and manua
   const merged = convertMappedRowsToTasks(
     preview.rawRows,
     preview.suggestedMapping,
-    legacyTasks,
+    sampleTasks,
     true
   );
   assert.equal(merged.length, 24);
@@ -183,19 +205,18 @@ test('MSP parser handles ISO-8601 duration, CSV round-trip, XML tasks, and manua
   assert.equal(persianMapping.area, 'ناحیه');
 });
 
-test('Data Sheet snapshot computes exact attached Excel Day 13 metrics, Pie shares = 100%, Radar & Diverging Variance', () => {
-  assert.equal(ATTACHED_EXCEL_DATA_SHEET.length, 18);
+test('Data Sheet snapshot computes real 21-day Day 3 metrics (1,097 actual / 30,296 plan), Pie shares = 100%, Radar & Diverging Variance', () => {
+  assert.equal(ATTACHED_EXCEL_DATA_SHEET.length, 21);
 
   const snap = computeDataSheetSnapshot(ATTACHED_EXCEL_DATA_SHEET);
-  assert.equal(snap.activeDay, 13);
-  assert.equal(snap.activeDateJalali, '1405/10/02');
-  assert.equal(snap.overhaulActualHrs, 29628);
-  assert.equal(snap.overhaulPlanHrs, 29959);
-  assert.equal(snap.totalBaselinePlanHrs, 31767);
-  assert.equal(snap.overhaulActualPct, 92);
-  assert.equal(snap.overhaulPlanPct, 94);
-  assert.equal(snap.overhaulPlanFixPct, 92);
-  assert.equal(snap.variancePct, -2);
+  assert.equal(snap.activeDay, 3);
+  assert.equal(snap.activeDateJalali, '1405/09/20');
+  assert.equal(snap.overhaulActualHrs, 1097);
+  assert.equal(snap.overhaulPlanHrs, 1427);
+  assert.equal(snap.totalBaselinePlanHrs, 30296);
+  assert.equal(snap.overhaulActualPct, 3.7);
+  assert.equal(snap.overhaulPlanPct, 4.7);
+  assert.equal(snap.variancePct, -1);
   assert.equal(snap.disciplineDonuts.length, 4);
   assert.equal(snap.areaDonuts.length, 3);
   assert.equal(snap.radarSeries.length, 7);
@@ -208,14 +229,14 @@ test('Data Sheet snapshot computes exact attached Excel Day 13 metrics, Pie shar
 
   const mech = snap.disciplineDonuts.find((d) => d.key === 'Mechanical');
   assert.ok(mech);
-  assert.equal(mech.actualHrs, 23498);
-  assert.equal(mech.actualPct, 90);
+  assert.equal(mech.actualHrs, 796);
+  assert.equal(mech.actualPct, 3.6);
 });
 
 test('Offline deterministic STO engineering audit produces structured Persian report without internet', () => {
   const state = createInitialProjectState();
   const report = buildOfflineStoAuditReport(state, {
-    reportDay: 1,
+    reportDay: 3,
     discipline: 'ALL',
     area: 'ALL',
   });
@@ -225,8 +246,9 @@ test('Offline deterministic STO engineering audit produces structured Persian re
 
 test('MSP Baseline fresh-start builder regenerates S-Curve, Data Sheet baselines, and clean Day 1 zero actuals', () => {
   const base = createInitialProjectState();
-  const legacyTasks = SEED_TASKS.map((t) => ({ ...t, overriddenFields: [...t.overriddenFields] }));
-  const fresh = buildFreshProjectFromMspBaseline(legacyTasks, base, {
+  const sampleTasks = hydrateAttachedXmlTasks().slice(0, 24);
+  const expectedTotalHrs = sampleTasks.reduce((s, t) => s + t.baselineWork, 0);
+  const fresh = buildFreshProjectFromMspBaseline(sampleTasks, base, {
     projectName: 'اورهال بهار ۱۴۰۶ واحد PERED',
     plantUnit: base.plantUnit,
     overhaulCycle: 'دوره ۱۴ روزه بهار ۱۴۰۶',
@@ -247,30 +269,49 @@ test('MSP Baseline fresh-start builder regenerates S-Curve, Data Sheet baselines
   assert.equal(fresh.dailyProgress[13].baselineCumPct, 100);
   assert.equal(fresh.dailyProgress[0].actualCumPct, 0);
   assert.equal(fresh.dailyProgress[1].actualCumPct, null);
-  assert.equal(fresh.dataSheetRows[13].overhaulPlanHrs, 29456);
+  assert.equal(fresh.dataSheetRows[13].overhaulPlanHrs, expectedTotalHrs);
   assert.equal(fresh.tasks.every((t) => t.percentComplete === 0 && t.actualWork === 0), true);
   assert.equal(fresh.supervisors.length, base.supervisors.length);
   assert.equal(fresh.issues.length, 0);
 });
 
-test('MS Project XML parser handles attached Overhaul_1405_09_18.2BASELINE0_112df418.xml accurately', () => {
+test('MS Project XML parser handles attached Overhaul_1405_09_21_1a9dfeb0.xml accurately', () => {
   const xmlPath = path.resolve(
     process.cwd(),
-    'public/assets/aistudio/Overhaul_1405_09_18.2BASELINE0_112df418.xml'
+    'public/assets/aistudio/Overhaul_1405_09_21_1a9dfeb0.xml'
   );
-  assert.equal(fs.existsSync(xmlPath), true, 'Attached Baseline XML fixture must exist');
+  assert.equal(fs.existsSync(xmlPath), true, 'Attached Overhaul_1405_09_21 XML fixture must exist');
 
   const xmlText = fs.readFileSync(xmlPath, 'utf8');
-  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_18.2BASELINE0.xml');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_21.xml');
 
-  assert.equal(preview.rawRows.length, 1553);
-  assert.equal(preview.projectMeta?.totalDurationDays, 20);
-  assert.equal(preview.projectMeta?.startDateJalali, '1405/09/20');
-  assert.equal(preview.projectMeta?.finishDateJalali, '1405/10/09');
-  assert.equal(preview.projectMeta?.totalBaselineHours, 30021);
+  assert.equal(preview.rawRows.length, 1563);
+  assert.equal(preview.projectMeta?.totalDurationDays, 21);
+  assert.equal(preview.projectMeta?.startDateJalali, '1405/09/18');
+  assert.equal(preview.projectMeta?.finishDateJalali, '1405/10/08');
+  assert.equal(preview.projectMeta?.totalBaselineHours, 30296);
   assert.equal(preview.projectMeta?.milestoneCount, 21);
-  assert.equal(preview.projectMeta?.criticalCount, 34);
+  assert.equal(preview.projectMeta?.criticalCount, 10);
   assert.equal(preview.projectMeta?.resourcesFound?.length, 24);
+});
+
+test('Stacked CSV master template parser imports all 72 supervisors and 24 contractors from attached CSV', () => {
+  const csvPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/NGHSCO_Overhaul_Master_Input_Template-1_-_Copy_b45c93da.csv'
+  );
+  assert.equal(fs.existsSync(csvPath), true, 'Attached CSV template fixture must exist');
+
+  const csvText = fs.readFileSync(csvPath, 'utf8');
+  const base = createInitialProjectState();
+  const res = parseMasterRawInputWorkbookBuffer(csvText, 'NGHSCO_Overhaul_Master_Input_Template-1.csv', base, false);
+
+  assert.equal(res.summary.supervisorsCount, 72);
+  assert.equal(res.summary.contractorsCount, 24);
+  assert.ok(res.summary.tasksCount > 1500);
+  assert.equal(res.nextState.supervisors[0].fullName, 'هادی اعمالی');
+  assert.equal(res.nextState.supervisors[0].discipline, 'Management');
+  assert.equal(res.nextState.supervisors.find((s) => s.code === 'OVR-43')?.shift, 'شیفت C');
 });
 
 test('convertMappedRowsToTasks and deduplicateTasks guarantee unique IDs across duplicate WBS & reordered syncs', () => {
@@ -307,22 +348,22 @@ test('convertMappedRowsToTasks and deduplicateTasks guarantee unique IDs across 
   assert.equal(new Set(healed.map((t) => t.id)).size, 4);
 });
 
-test('Jalali weather alignment and Neyriz forecast update cover full 22-day timeline through 1405/10/09', () => {
+test('Jalali weather alignment and Neyriz forecast update cover full 21-day timeline through 1405/10/08', () => {
   assert.equal(jalaliToGregorianIso('1405/09/18'), '2026-12-09');
   assert.equal(jalaliToGregorianIso('1405/09/20'), '2026-12-11');
-  assert.equal(jalaliToGregorianIso('1405/10/09'), '2026-12-30');
+  assert.equal(jalaliToGregorianIso('1405/10/08'), '2026-12-29');
 
   const state = createInitialProjectState();
-  const payload = buildDeterministicNeyrizForecast('1405/09/18', 22);
-  assert.equal(payload.days.length, 22);
+  const payload = buildDeterministicNeyrizForecast('1405/09/18', 21);
+  assert.equal(payload.days.length, 21);
   assert.equal(payload.days[0].dateIso, '2026-12-09');
-  assert.equal(payload.days[21].dateIso, '2026-12-30');
+  assert.equal(payload.days[20].dateIso, '2026-12-29');
 
   const updated = applyWeatherForecastToState(state, payload);
-  assert.equal(updated.dailyProgress.length, 22);
-  assert.equal(updated.dataSheetRows.length, 22);
-  assert.equal(updated.dailyProgress[21].tempMin, payload.days[21].tempMin);
-  assert.equal(updated.dataSheetRows[21].maxTemp, payload.days[21].tempMax);
+  assert.equal(updated.dailyProgress.length, 21);
+  assert.equal(updated.dataSheetRows.length, 21);
+  assert.equal(updated.dailyProgress[20].tempMin, payload.days[20].tempMin);
+  assert.equal(updated.dataSheetRows[20].maxTemp, payload.days[20].tempMax);
 
   // Dynamic Work Permits KPI updates
   updated.permitCategories[0] = {
@@ -330,7 +371,7 @@ test('Jalali weather alignment and Neyriz forecast update cover full 22-day time
     activeCount: 14,
   };
   const kpis = computeExecutiveKpis(updated, {
-    reportDay: 1,
+    reportDay: 3,
     discipline: 'ALL',
     area: 'ALL',
   });
@@ -346,3 +387,85 @@ test('Jalali weather alignment and Neyriz forecast update cover full 22-day time
   const emptyPareto = computeParetoAnalysis([], { discipline: 'ALL', area: 'ALL' });
   assert.equal(emptyPareto.length, 0);
 });
+
+test('Real contractor attendance CSV parses all 36 contractors and exact 5-day headcounts (0, 347, 402, 491, 537)', () => {
+  const csvPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/_______________________________________1405_98136f2e.csv'
+  );
+  assert.equal(fs.existsSync(csvPath), true, 'Attached contractor CSV fixture must exist');
+
+  const buf = fs.readFileSync(csvPath);
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const state = createInitialProjectState();
+  const projectDates = state.dailyProgress.map((d) => ({ day: d.day, dateJalali: d.dateJalali }));
+  const parsed = parseContractorAttendanceCsv(ab, projectDates);
+
+  assert.equal(parsed.contractors.length, 36);
+  assert.equal(parsed.logs.length, 5);
+  assert.deepEqual(
+    parsed.logs.map((l) => l.entries.reduce((s, e) => s + e.actualHeadcount, 0)),
+    [0, 347, 402, 491, 537]
+  );
+  assert.ok(parsed.contractors.every((c) => Boolean(c.name) && Boolean(c.contractorId)));
+});
+
+test('XML parser StatusDate/TimephasedData extraction and adaptDashboardFromMspXml full dashboard sync', () => {
+  assert.equal(gregorianIsoToJalali('2026-12-09'), '1405/09/18');
+  assert.equal(gregorianIsoToJalali('2026-12-11T18:00:00'), '1405/09/20');
+
+  const xmlPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/Overhaul_1405_09_21_1a9dfeb0.xml'
+  );
+  const xmlText = fs.readFileSync(xmlPath, 'utf8');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_21.xml');
+
+  assert.equal(preview.projectMeta?.statusDateJalali, '1405/09/20');
+  assert.equal(preview.projectMeta?.detectedReportDay, 3);
+  assert.equal(preview.projectMeta?.totalActualHours, 1097);
+  assert.ok((preview.projectMeta?.dailyTimephasedBuckets?.length ?? 0) >= 3);
+
+  const baseState = createInitialProjectState();
+  const converted = convertMappedRowsToTasks(
+    preview.rawRows,
+    preview.suggestedMapping,
+    baseState.tasks,
+    false
+  );
+  const adapted = adaptDashboardFromMspXml(converted, baseState, {
+    fileName: 'Overhaul_1405_09_21.xml',
+    projectMeta: preview.projectMeta,
+  });
+
+  assert.equal(adapted.currentReportDay, 3);
+  assert.equal(adapted.totalDurationDays, 21);
+  assert.equal(adapted.dailyProgress.length, 21);
+  assert.equal(adapted.dataSheetRows.length, 21);
+  assert.equal(adapted.dailyProgress[20].baselineCumPct, 100);
+  assert.equal(adapted.manpowerLogs.length, baseState.manpowerLogs.length);
+  assert.equal(adapted.customReportConfig?.reportDateText, '1405/09/20');
+
+  // Verify default custom report config replicates attached PDF defaults cleanly
+  const defaultCfg = createDefaultCustomReportConfig();
+  assert.equal(defaultCfg.keyActivities.length, 10);
+  assert.equal(defaultCfg.dailyRisks.length, 4);
+  assert.equal(defaultCfg.dailyRisks.reduce((s, r) => s + r.sharePct, 0), 100);
+});
+
+test('computeDataSheetSnapshot scopes by selectedDay cleanly, handles empty rows safely, and advanceJalaliDate crosses month boundaries', () => {
+  const day1Snap = computeDataSheetSnapshot(ATTACHED_EXCEL_DATA_SHEET, 1);
+  assert.equal(day1Snap.activeDay, 1);
+  assert.equal(day1Snap.activeDateJalali, '1405/09/18');
+
+  const futureDaySnap = computeDataSheetSnapshot(ATTACHED_EXCEL_DATA_SHEET, 15);
+  assert.equal(futureDaySnap.activeDay, 3);
+
+  const emptySnap = computeDataSheetSnapshot([]);
+  assert.equal(emptySnap.activeDay, 1);
+  assert.equal(emptySnap.overhaulActualHrs, 0);
+
+  assert.equal(advanceJalaliDate('1405/09/30', 1), '1405/10/01');
+  assert.equal(advanceJalaliDate('1405/10/08', 1), '1405/10/09');
+});
+

@@ -24,12 +24,13 @@ import {
   FileSpreadsheet,
   GitBranch,
   RefreshCw,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import type { GlobalFilters, OverhaulProjectState } from '../types/overhaul';
 import {
   computeDataSheetSnapshot,
+  getTaskActualPctAtDay,
+  getTaskPlannedPctAtDay,
   safeDivide,
   type ExecutiveKpiSummary,
   type SCurvePoint,
@@ -78,9 +79,11 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
 }) => {
   const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(state.dataSheetRows),
-    [state.dataSheetRows]
+    () => computeDataSheetSnapshot(state.dataSheetRows, filters.reportDay),
+    [state.dataSheetRows, filters.reportDay]
   );
+
+  const effectiveActualDay = Math.min(filters.reportDay, state.currentReportDay);
 
   const spiState = getSpiThreshold(kpis.spi);
   const varState = getVarianceThreshold(kpis.variancePct);
@@ -103,7 +106,21 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
       if (filters.area !== 'ALL' && t.area !== filters.area) return false;
       return true;
     })
-    .sort((a, b) => a.percentComplete - a.plannedPercentAtDay10 - (b.percentComplete - b.plannedPercentAtDay10))
+    .map((t) => {
+      const plannedAtDay = Math.round(
+        getTaskPlannedPctAtDay(t, filters.reportDay, state.currentReportDay)
+      );
+      const actualAtDay = Math.round(
+        getTaskActualPctAtDay(t, effectiveActualDay, state.currentReportDay, state.dailyProgress)
+      );
+      return {
+        task: t,
+        plannedAtDay,
+        actualAtDay,
+        variance: Math.round((actualAtDay - plannedAtDay) * 10) / 10,
+      };
+    })
+    .sort((a, b) => a.variance - b.variance)
     .slice(0, 5);
 
   const manpowerDelta = kpis.manpowerTodayTotal - kpis.manpowerYesterdayTotal;
@@ -245,8 +262,16 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 {formatNumberFa(kpis.manpowerTodayTotal)} <span className="text-sm font-medium text-slate-500">نفر</span>
               </div>
               <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                نسبت به اوج ({formatNumberFa(kpis.manpowerPeakTotal)}):{' '}
-                <span className="font-bold text-slate-900 dark:text-white">{formatPercentFa(kpis.manpowerPeakRatioPct, 0)}</span>
+                {kpis.manpowerPeakTotal > 0 ? (
+                  <>
+                    نسبت به اوج ({formatNumberFa(kpis.manpowerPeakTotal)}):{' '}
+                    <span className="font-bold text-slate-900 dark:text-white">{formatPercentFa(kpis.manpowerPeakRatioPct, 0)}</span>
+                  </>
+                ) : (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    در انتظار ثبت آمار {toPersianDigits(state.manpowerLogs[0]?.entries.length ?? 36)} گروه
+                  </span>
+                )}
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
@@ -254,56 +279,66 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 پیمانکاری: <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayContractor)}</strong> · سازمانی:{' '}
                 <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayInternal)}</strong>
               </span>
-              <span className={manpowerDelta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
-                {manpowerDelta >= 0 ? '+' : '−'}
-                {formatNumberFa(Math.abs(manpowerDelta))} نسبت به دیروز
-              </span>
+              {kpis.manpowerTodayTotal === 0 && kpis.manpowerYesterdayTotal === 0 ? (
+                <span className="text-slate-500 dark:text-slate-400">آماده ثبت آمار روزانه</span>
+              ) : (
+                <span className={manpowerDelta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                  {manpowerDelta >= 0 ? '+' : '−'}
+                  {formatNumberFa(Math.abs(manpowerDelta))} نسبت به دیروز
+                </span>
+              )}
             </div>
           </div>
 
-          {/* KPI 6: HSE Work Permits & Site Weather */}
+          {/* KPI 6: Site Weather & Inter-Unit MC Handoff Readiness */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium truncate">ایمنی HSE (پرمیت‌ها) و جوی سایت نی‌ریز</span>
+              <span className="font-medium truncate">شرایط جوی نی‌ریز و آمادگی تحویل</span>
               <div className="flex items-center gap-2 shrink-0">
-                {onNavigatePermits && (
+                {onNavigateCoordination && (
                   <button
                     type="button"
-                    onClick={onNavigatePermits}
+                    onClick={onNavigateCoordination}
                     className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    ویرایش پرمیت‌ها
+                    تحویل و هواشناسی
                   </button>
                 )}
-                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                <CloudSun className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
               </div>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
-              <div className="text-3xl font-extrabold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
-                {formatNumberFa(kpis.activePermitsTotal)}{' '}
-                <span className="text-sm font-medium text-slate-600 dark:text-slate-400">پرمیت فعال کار</span>
+              <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+                {toPersianDigits(kpis.tempMin)}° <span className="text-sm font-medium text-slate-500">تا</span>{' '}
+                {toPersianDigits(kpis.tempMax)}°C
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                صادره امروز: {formatNumberFa(kpis.issuedTodayPermitsTotal)} · بسته‌شده: {formatNumberFa(kpis.closedPermitsTotal)}
+                باد {formatNumberFa(kpis.windSpeedKmh)} km/h · {kpis.weatherCondition}
               </div>
             </div>
-            {(state.permitCategories?.length ?? 0) > 0 && (
-              <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                {state.permitCategories
-                  .slice(0, 4)
-                  .map((p) => `${p.typeName.replace('پرمیت ', '')}: ${formatNumberFa(p.activeCount)}`)
-                  .join(' · ')}
-              </div>
-            )}
+            <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+              گیت‌های تحویل MC:{' '}
+              {formatNumberFa(
+                state.coordinationStages.filter((s) => s.status === 'completed').length
+              )}{' '}
+              از {formatNumberFa(state.coordinationStages.length)} گیت تکمیل‌شده (متوسط پیشرفت{' '}
+              {formatPercentFa(
+                state.coordinationStages.length > 0
+                  ? Math.round(
+                      state.coordinationStages.reduce((acc, s) => acc + s.progressPct, 0) /
+                        state.coordinationStages.length
+                    )
+                  : 0,
+                0
+              )}
+              )
+            </div>
             <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                <CloudSun className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">{kpis.weatherCondition}</span>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                <span className="truncate">پایش پیش‌بینی جوی تا پایان اورهال ({toPersianDigits(state.totalDurationDays)} روز)</span>
               </span>
               <div className="flex items-center gap-2 shrink-0">
-                <span>
-                  {toPersianDigits(kpis.tempMin)}°..{toPersianDigits(kpis.tempMax)}°C · باد {formatNumberFa(kpis.windSpeedKmh)}
-                </span>
                 {onRefreshWeather && (
                   <button
                     type="button"
@@ -351,7 +386,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                مدیریت PTW، تحویل و آب‌وهوا
+                تحویل بین‌واحدی و آب‌وهوای سایت
               </button>
             )}
           </div>
@@ -452,7 +487,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
                   <div className="sm:col-span-6 h-[210px]" dir="ltr">
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                       <PieChart>
                         <Pie
                           data={dsSnap.disciplinePie}
@@ -526,7 +561,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
                   <div className="sm:col-span-6 h-[210px]" dir="ltr">
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                       <PieChart>
                         <Pie
                           data={dsSnap.areaPie}
@@ -639,7 +674,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         </div>
 
         <div className="h-[360px] w-full" dir="ltr">
-          <ResponsiveContainer width="100%" height="100%">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={260}>
             <ComposedChart data={sCurve} margin={{ top: 28, right: 18, left: 10, bottom: 8 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
               <XAxis
@@ -801,8 +836,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {topDelayedTasks.map((t) => {
-                  const variance = Math.round((t.percentComplete - t.plannedPercentAtDay10) * 10) / 10;
+                {topDelayedTasks.map(({ task: t, plannedAtDay, actualAtDay, variance }) => {
                   return (
                     <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 pl-3">
@@ -816,10 +850,10 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-2 text-center tabular-nums text-slate-600 dark:text-slate-300">
-                        {formatPercentFa(t.plannedPercentAtDay10, 0)}
+                        {formatPercentFa(plannedAtDay, 0)}
                       </td>
                       <td className="py-3 px-2 text-center tabular-nums font-semibold text-slate-900 dark:text-white">
-                        {formatPercentFa(t.percentComplete, 0)}
+                        {formatPercentFa(actualAtDay, 0)}
                       </td>
                       <td
                         className={`py-3 px-2 text-center tabular-nums font-bold ${

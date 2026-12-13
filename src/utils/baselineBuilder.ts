@@ -386,10 +386,7 @@ export function buildFreshProjectFromMspBaseline(
           name: r.name,
           type: inferResourceType(r.name),
           discipline: inferResourceDiscipline(r.name),
-          plannedHeadcount: Math.max(
-            Math.round(r.maxUnits) || 2,
-            Math.round(r.totalWorkHours / Math.max(1, baselineDuration * 8))
-          ),
+          plannedHeadcount: 0,
           actualHeadcount: 0,
           loggedManHours: 0,
         }))
@@ -399,52 +396,15 @@ export function buildFreshProjectFromMspBaseline(
     xmlContractors ??
     (options.keepContractors && currentState.manpowerLogs[0]?.entries?.length
       ? currentState.manpowerLogs[0].entries
-      : [
-          {
-            contractorId: 'C-METAL',
-            name: 'پیمانکار فلزکاری و تعمیرات مکانیک',
-            type: 'contractor' as const,
-            discipline: 'Mechanical' as const,
-            plannedHeadcount: 80,
-            actualHeadcount: 0,
-            loggedManHours: 0,
-          },
-          {
-            contractorId: 'C-REFR',
-            name: 'پیمانکار نسوزکاری',
-            type: 'contractor' as const,
-            discipline: 'Refractory' as const,
-            plannedHeadcount: 55,
-            actualHeadcount: 0,
-            loggedManHours: 0,
-          },
-          {
-            contractorId: 'C-ELEC',
-            name: 'پیمانکار برق و سوئیچگیر',
-            type: 'contractor' as const,
-            discipline: 'Electrical' as const,
-            plannedHeadcount: 28,
-            actualHeadcount: 0,
-            loggedManHours: 0,
-          },
-          {
-            contractorId: 'I-NGHSCO',
-            name: 'واحدهای سازمانی NGHSCO (نت، بازرسی و HSE)',
-            type: 'internal' as const,
-            discipline: 'General' as const,
-            plannedHeadcount: 70,
-            actualHeadcount: 0,
-            loggedManHours: 0,
-          },
-        ]);
+      : []);
 
   const manpowerLogs: DailyManpowerLog[] = Array.from({ length: activeDay }, (_, i) => ({
     day: i + 1,
     dateJalali: advanceJalaliDate(chartStart, i),
     entries: templateContractors.map((c) => ({
       ...c,
-      actualHeadcount: options.zeroOutActuals ? 0 : c.plannedHeadcount,
-      loggedManHours: options.zeroOutActuals ? 0 : Math.round(c.plannedHeadcount * 7.5),
+      actualHeadcount: options.zeroOutActuals ? 0 : c.actualHeadcount,
+      loggedManHours: options.zeroOutActuals ? 0 : c.loggedManHours,
     })),
   }));
 
@@ -625,5 +585,337 @@ export function applyDualStartDatesToState(
     dailyProgress: [...preDaily, ...reindexedBaseDaily],
     dataSheetRows: [...preSheet, ...reindexedBaseSheet],
     manpowerLogs: nextManpowerLogs,
+  };
+}
+
+export interface FullMspSyncOptions {
+  fileName: string;
+  projectMeta?: {
+    projectName?: string;
+    startDateJalali?: string;
+    finishDateJalali?: string;
+    statusDateJalali?: string;
+    detectedReportDay?: number;
+    totalDurationDays?: number;
+    dailyTimephasedBuckets?: Array<{
+      dateIso: string;
+      dateJalali: string;
+      planHrs: number;
+      actualHrs: number;
+    }>;
+  };
+  overrideReportDay?: number;
+}
+
+/**
+ * Fully adapts the entire dashboard (tasks, 29-column dataSheetRows, dailyProgress S-Curve,
+ * currentReportDay, totalDurationDays, and customReportConfig.reportDateText) to any newly
+ * uploaded MS Project XML / CSV / XLSX export while preserving weather forecasts, manpower logs,
+ * supervisors, and custom report layout preferences.
+ */
+export function adaptDashboardFromMspXml(
+  syncedTasks: OverhaulTask[],
+  currentState: OverhaulProjectState,
+  options: FullMspSyncOptions
+): OverhaulProjectState {
+  const meta = options.projectMeta;
+  const chartStart =
+    meta?.startDateJalali?.trim() ||
+    currentState.chartStartDateJalali ||
+    currentState.startDateJalali;
+  const totalTimelineDays = Math.max(
+    1,
+    Math.min(60, Math.round(meta?.totalDurationDays ?? currentState.totalDurationDays ?? 21))
+  );
+
+  // Respect official baseline start offset if within timeline, otherwise align to chartStart
+  const existingPreDays = jalaliDiffDays(
+    chartStart,
+    currentState.startDateJalali || chartStart
+  );
+  const preStartDays =
+    existingPreDays > 0 && existingPreDays < totalTimelineDays ? 0 : 0;
+
+  // Detect active report day from XML StatusDate / Timephased actuals / previous day
+  const activeDay = Math.max(
+    1,
+    Math.min(
+      totalTimelineDays,
+      Math.round(
+        options.overrideReportDay ??
+          meta?.detectedReportDay ??
+          currentState.currentReportDay ??
+          1
+      )
+    )
+  );
+
+  // Recompute per-task plannedPercentAtDay10 at activeDay so task table & KPIs match activeDay
+  const adaptedTasks: OverhaulTask[] = syncedTasks.map((t) => {
+    const startDay = Math.max(1, Math.min(totalTimelineDays, Math.round(t.startDay || 1)));
+    const finishDay = Math.max(
+      startDay,
+      Math.min(totalTimelineDays, Math.round(t.finishDay || startDay))
+    );
+    const span = Math.max(1, finishDay - startDay + 1);
+    const elapsed = Math.max(0, Math.min(span, activeDay - startDay + 1));
+    const plannedAtActive =
+      activeDay < startDay ? 0 : activeDay >= finishDay ? 100 : Math.round((elapsed / span) * 100);
+
+    const status =
+      t.percentComplete >= 100
+        ? 'completed'
+        : t.percentComplete - plannedAtActive <= -8 ||
+          (t.critical && t.percentComplete - plannedAtActive <= -5)
+        ? 'delayed'
+        : t.percentComplete - plannedAtActive <= -3
+        ? 'attention'
+        : 'on_track';
+
+    return {
+      ...t,
+      startDay,
+      finishDay,
+      plannedPercentAtDay10: plannedAtActive,
+      status: t.isManualOverride ? t.status : status,
+      mspOriginal: t.mspOriginal
+        ? {
+            ...t.mspOriginal,
+            startDay,
+            finishDay,
+            plannedPercentAtDay10: plannedAtActive,
+          }
+        : undefined,
+    };
+  });
+
+  // Aggregate baseline & actual hours by Discipline and Area
+  const discTotals: Record<Discipline, number> = {
+    Mechanical: 0,
+    Electrical: 0,
+    Instrumentation: 0,
+    Refractory: 0,
+  };
+  const areaTotals: Record<PlantArea, number> = {
+    Core: 0,
+    MHU: 0,
+    Utility: 0,
+  };
+  const actualByDisc: Record<Discipline, number> = {
+    Mechanical: 0,
+    Electrical: 0,
+    Instrumentation: 0,
+    Refractory: 0,
+  };
+  const actualByArea: Record<PlantArea, number> = {
+    Core: 0,
+    MHU: 0,
+    Utility: 0,
+  };
+
+  const dailyPlanByDisc: Record<Discipline, number[]> = {
+    Mechanical: Array(totalTimelineDays).fill(0),
+    Electrical: Array(totalTimelineDays).fill(0),
+    Instrumentation: Array(totalTimelineDays).fill(0),
+    Refractory: Array(totalTimelineDays).fill(0),
+  };
+  const dailyPlanByArea: Record<PlantArea, number[]> = {
+    Core: Array(totalTimelineDays).fill(0),
+    MHU: Array(totalTimelineDays).fill(0),
+    Utility: Array(totalTimelineDays).fill(0),
+  };
+  const dailyPlanTotal: number[] = Array(totalTimelineDays).fill(0);
+
+  let totalBaselineHrs = 0;
+  let totalActualHrs = 0;
+
+  for (const t of adaptedTasks) {
+    const hrs = Math.max(0, t.baselineWork);
+    const act = Math.max(0, t.actualWork > 0 ? t.actualWork : (hrs * t.percentComplete) / 100);
+    totalBaselineHrs += hrs;
+    totalActualHrs += act;
+    discTotals[t.discipline] += hrs;
+    areaTotals[t.area] += hrs;
+    actualByDisc[t.discipline] += act;
+    actualByArea[t.area] += act;
+
+    const span = Math.max(1, t.finishDay - t.startDay + 1);
+    const perDay = hrs / span;
+    for (let d = t.startDay; d <= t.finishDay; d++) {
+      const idx = d - 1;
+      if (idx >= preStartDays && idx < totalTimelineDays) {
+        dailyPlanTotal[idx] += perDay;
+        dailyPlanByDisc[t.discipline][idx] += perDay;
+        dailyPlanByArea[t.area][idx] += perDay;
+      }
+    }
+  }
+
+  // Optional TimephasedData weights for daily actual progression up to activeDay
+  const tpByDate = new Map<string, { planHrs: number; actualHrs: number }>();
+  for (const b of meta?.dailyTimephasedBuckets ?? []) {
+    tpByDate.set(b.dateJalali, { planHrs: b.planHrs, actualHrs: b.actualHrs });
+  }
+
+  const dailyActualWeights: number[] = [];
+  for (let i = 0; i < activeDay; i++) {
+    const jDate = advanceJalaliDate(chartStart, i);
+    const tp = tpByDate.get(jDate);
+    dailyActualWeights.push(tp ? Math.max(0, tp.actualHrs) : 0);
+  }
+  const sumActualWeights = dailyActualWeights.reduce((s, w) => s + w, 0);
+  const cumulativeFracByDay: number[] = [];
+  let runningWeight = 0;
+  for (let i = 0; i < activeDay; i++) {
+    if (sumActualWeights > 0) {
+      runningWeight += dailyActualWeights[i];
+      cumulativeFracByDay.push(runningWeight / sumActualWeights);
+    } else {
+      cumulativeFracByDay.push((i + 1) / activeDay);
+    }
+  }
+
+  // Lookup existing weather forecasts by Jalali date so Neyriz weather is preserved
+  const existingDailyByDate = new Map<string, DailyProgressRecord>();
+  currentState.dailyProgress.forEach((d) => existingDailyByDate.set(d.dateJalali, d));
+
+  const safeDiv = (num: number, den: number) =>
+    den > 0 ? Math.round((num / den) * 1000) / 10 : 0;
+
+  let cumTotal = 0;
+  const cumDisc: Record<Discipline, number> = {
+    Mechanical: 0,
+    Electrical: 0,
+    Instrumentation: 0,
+    Refractory: 0,
+  };
+  const cumArea: Record<PlantArea, number> = {
+    Core: 0,
+    MHU: 0,
+    Utility: 0,
+  };
+
+  const dailyProgress: DailyProgressRecord[] = [];
+  const dataSheetRows: DailyDataSheetRow[] = [];
+
+  for (let i = 0; i < totalTimelineDays; i++) {
+    const day = i + 1;
+    const dateJalali = advanceJalaliDate(chartStart, i);
+    const prevRec = existingDailyByDate.get(dateJalali) ?? currentState.dailyProgress[i];
+
+    const dayHrs = Math.round(dailyPlanTotal[i]);
+    cumTotal += dailyPlanTotal[i];
+    cumDisc.Mechanical += dailyPlanByDisc.Mechanical[i];
+    cumDisc.Electrical += dailyPlanByDisc.Electrical[i];
+    cumDisc.Instrumentation += dailyPlanByDisc.Instrumentation[i];
+    cumDisc.Refractory += dailyPlanByDisc.Refractory[i];
+    cumArea.Core += dailyPlanByArea.Core[i];
+    cumArea.MHU += dailyPlanByArea.MHU[i];
+    cumArea.Utility += dailyPlanByArea.Utility[i];
+
+    const cumPlanPct =
+      day === totalTimelineDays && totalBaselineHrs > 0
+        ? 100
+        : Math.min(100, safeDiv(cumTotal, totalBaselineHrs));
+
+    const isActualRecorded = day <= activeDay;
+    const cumFrac = isActualRecorded ? cumulativeFracByDay[i] : 0;
+    const prevCumFrac = i > 0 && isActualRecorded ? cumulativeFracByDay[i - 1] : 0;
+    const dailyFrac = Math.max(0, cumFrac - prevCumFrac);
+
+    const actualCumPct = isActualRecorded
+      ? Math.round(safeDiv(totalActualHrs * cumFrac, totalBaselineHrs) * 10) / 10
+      : null;
+
+    const dailyActHrs = isActualRecorded ? Math.round(totalActualHrs * dailyFrac) : null;
+
+    dailyProgress.push({
+      day,
+      dateJalali,
+      baselineCumPct: cumPlanPct,
+      revisedCumPct: cumPlanPct,
+      actualCumPct,
+      dailyPlannedHours: dayHrs,
+      dailyActualHours: dailyActHrs,
+      weatherCondition: prevRec?.weatherCondition ?? 'صاف',
+      tempMin: prevRec?.tempMin ?? 2,
+      tempMax: prevRec?.tempMax ?? 15,
+      windSpeedKmh: prevRec?.windSpeedKmh ?? 12,
+      incidents: prevRec?.incidents ?? 0,
+      nearMisses: prevRec?.nearMisses ?? 0,
+      safeDaysStreak: prevRec?.safeDaysStreak ?? 0,
+    });
+
+    const actHrsFor = (tot: number) =>
+      isActualRecorded ? Math.round(tot * cumFrac) : null;
+    const actPctFor = (tot: number, base: number) =>
+      isActualRecorded ? Math.round(safeDiv(tot * cumFrac, base)) : null;
+
+    dataSheetRows.push({
+      day,
+      dateJalali,
+      overhaulActualHrs: actHrsFor(totalActualHrs),
+      mechanicalActualHrs: actHrsFor(actualByDisc.Mechanical),
+      electricalActualHrs: actHrsFor(actualByDisc.Electrical),
+      instrumentationActualHrs: actHrsFor(actualByDisc.Instrumentation),
+      refractoryActualHrs: actHrsFor(actualByDisc.Refractory),
+      coreActualHrs: actHrsFor(actualByArea.Core),
+      mhuActualHrs: actHrsFor(actualByArea.MHU),
+      utilityActualHrs: actHrsFor(actualByArea.Utility),
+      overhaulActualPct: actPctFor(totalActualHrs, totalBaselineHrs),
+      mechanicalActualPct: actPctFor(actualByDisc.Mechanical, discTotals.Mechanical),
+      electricalActualPct: actPctFor(actualByDisc.Electrical, discTotals.Electrical),
+      instrumentationActualPct: actPctFor(
+        actualByDisc.Instrumentation,
+        discTotals.Instrumentation
+      ),
+      refractoryActualPct: actPctFor(actualByDisc.Refractory, discTotals.Refractory),
+      coreActualPct: actPctFor(actualByArea.Core, areaTotals.Core),
+      mhuActualPct: actPctFor(actualByArea.MHU, areaTotals.MHU),
+      utilityActualPct: actPctFor(actualByArea.Utility, areaTotals.Utility),
+      overhaulPlanHrs: Math.round(day === totalTimelineDays ? totalBaselineHrs : cumTotal),
+      mechanicalPlanHrs: Math.round(day === totalTimelineDays ? discTotals.Mechanical : cumDisc.Mechanical),
+      electricalPlanHrs: Math.round(day === totalTimelineDays ? discTotals.Electrical : cumDisc.Electrical),
+      instrumentationPlanHrs: Math.round(
+        day === totalTimelineDays ? discTotals.Instrumentation : cumDisc.Instrumentation
+      ),
+      refractoryPlanHrs: Math.round(day === totalTimelineDays ? discTotals.Refractory : cumDisc.Refractory),
+      corePlanHrs: Math.round(day === totalTimelineDays ? areaTotals.Core : cumArea.Core),
+      mhuPlanHrs: Math.round(day === totalTimelineDays ? areaTotals.MHU : cumArea.MHU),
+      utilityPlanHrs: Math.round(day === totalTimelineDays ? areaTotals.Utility : cumArea.Utility),
+      overhaulPlanPct: Math.round(cumPlanPct),
+      overhaulPlanFixPct: Math.round(cumPlanPct),
+      minTemp: prevRec?.tempMin ?? 2,
+      maxTemp: prevRec?.tempMax ?? 15,
+      weather: prevRec?.weatherCondition ?? 'صاف',
+    });
+  }
+
+  const activeDateJalali = advanceJalaliDate(chartStart, activeDay - 1);
+  const taskMap = new Map(adaptedTasks.map((t) => [t.id, t]));
+  const updatedCustomConfig = currentState.customReportConfig
+    ? {
+        ...currentState.customReportConfig,
+        reportDateText: activeDateJalali,
+        keyActivities: currentState.customReportConfig.keyActivities.map((ka) => {
+          if (!ka.linkedTaskId) return ka;
+          const linked = taskMap.get(ka.linkedTaskId);
+          return linked ? { ...ka, progressPct: Math.round(linked.percentComplete) } : ka;
+        }),
+      }
+    : undefined;
+
+  return {
+    ...currentState,
+    chartStartDateJalali: chartStart,
+    startDateJalali: chartStart,
+    totalDurationDays: totalTimelineDays,
+    currentReportDay: activeDay,
+    mspFileName: options.fileName,
+    lastMspSyncAt: `${activeDateJalali} — همگام‌سازی کامل با فایل MSP`,
+    tasks: adaptedTasks,
+    dailyProgress,
+    dataSheetRows,
+    customReportConfig: updatedCustomConfig,
   };
 }

@@ -8,6 +8,7 @@ import type {
   PlantArea,
   TaskStatus,
 } from '../types/overhaul';
+import { gregorianIsoToJalali } from './weatherForecast';
 
 export const MSP_EXPORT_MAP_FIELDS: {
   field: MspCanonicalField;
@@ -66,6 +67,24 @@ export function parseWorkHours(raw: unknown): number {
   const numMatch = normalized.match(/-?\d+(?:\.\d+)?/);
   if (!numMatch) return 0;
   return Math.max(0, Math.round(parseFloat(numMatch[0])));
+}
+
+export function parseWorkHoursExact(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, raw);
+  }
+  const str = String(raw ?? '').trim();
+  if (!str) return 0;
+  const isoMatch = str.match(/^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
+  if (isoMatch) {
+    const h = parseFloat(isoMatch[1] || '0');
+    const m = parseFloat(isoMatch[2] || '0');
+    const s = parseFloat(isoMatch[3] || '0');
+    return Math.max(0, h + m / 60 + s / 3600);
+  }
+  const normalized = toLatinDigits(str).replace(/,/g, '');
+  const numMatch = normalized.match(/-?\d+(?:\.\d+)?/);
+  return numMatch ? Math.max(0, parseFloat(numMatch[0])) : 0;
 }
 
 export function parsePercent(raw: unknown): number {
@@ -196,8 +215,11 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
 
   const projectStartIso = getDirectTag(projectHeader, 'StartDate');
   const projectFinishIso = getDirectTag(projectHeader, 'FinishDate');
+  const statusDateIso =
+    getDirectTag(projectHeader, 'StatusDate') || getDirectTag(projectHeader, 'CurrentDate');
   const projectStartMs = parseIsoDayMs(projectStartIso);
   const projectFinishMs = parseIsoDayMs(projectFinishIso);
+  const statusDateMs = parseIsoDayMs(statusDateIso);
   const computedDurationDays =
     projectStartMs !== null && projectFinishMs !== null && projectFinishMs >= projectStartMs
       ? Math.max(1, Math.min(60, Math.round((projectFinishMs - projectStartMs) / 86400000) + 1))
@@ -232,13 +254,28 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     }
   }
 
-  // 4. Parse Assignments (TaskUID -> Resource names)
+  // 4. Parse Assignments (TaskUID -> Resource names) & Assignment TimephasedData (daily actual/plan)
   const assignMatch = xmlText.match(/<Assignments>[\s\S]*?<\/Assignments>/i);
   const taskResourcesMap = new Map<string, Set<string>>();
+  const tpByIsoDate = new Map<string, { planHrs: number; actualHrs: number }>();
   if (assignMatch) {
     for (const aBlock of assignMatch[0].match(/<Assignment\b[^>]*>[\s\S]*?<\/Assignment>/gi) ?? []) {
       const taskUid = getDirectTag(aBlock, 'TaskUID');
       const resUid = getDirectTag(aBlock, 'ResourceUID');
+      const tpBlocks = aBlock.match(/<TimephasedData\b[^>]*>[\s\S]*?<\/TimephasedData>/gi) ?? [];
+      for (const tp of tpBlocks) {
+        const tpType = getDirectTag(tp, 'Type');
+        if (tpType !== '2' && tpType !== '4') continue;
+        const tpDateIso = getDirectTag(tp, 'Start').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(tpDateIso)) continue;
+        const hrs = parseWorkHoursExact(getDirectTag(tp, 'Value'));
+        if (hrs <= 0) continue;
+        const bucket = tpByIsoDate.get(tpDateIso) ?? { planHrs: 0, actualHrs: 0 };
+        if (tpType === '2') bucket.actualHrs += hrs;
+        else bucket.planHrs += hrs;
+        tpByIsoDate.set(tpDateIso, bucket);
+      }
+
       if (!taskUid || !resUid || resUid === '-65535') continue;
       const res = resourceByUid.get(resUid);
       if (!res) continue;
@@ -259,6 +296,7 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
 
   const rawRows: Record<string, unknown>[] = [];
   let totalBaselineHours = 0;
+  let totalActualHours = 0;
   let milestoneCount = 0;
   let criticalCount = 0;
   let missingSupervisorsCount = 0;
@@ -365,6 +403,9 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       getDirectTag(cleanBlock, 'PercentWorkComplete') ||
       extPct ||
       '0';
+    const pctNum = parsePercent(pctRaw);
+    totalActualHours +=
+      actualHrs > 0 ? actualHrs : Math.round((baselineHrs * pctNum) / 100);
 
     const discipline = extDiscipline
       ? normalizeDiscipline(extDiscipline)
@@ -390,8 +431,8 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
         'Baseline Work': baselineHrs,
         'Actual Work': actualHrs,
         '% Complete': parsePercent(pctRaw),
-        Start: jalaliStart || startIso.slice(0, 10),
-        Finish: jalaliFinish || finishIso.slice(0, 10),
+        Start: jalaliStart || (startIso ? gregorianIsoToJalali(startIso) : null) || startIso.slice(0, 10),
+        Finish: jalaliFinish || (finishIso ? gregorianIsoToJalali(finishIso) : null) || finishIso.slice(0, 10),
         Critical: criticalFlag ? 'Yes' : 'No',
         'Resource Names': resourceNames,
         __responsible: extSupervisor || assignedNames[0] || '',
@@ -438,6 +479,37 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     .filter((r) => r.name.length > 0)
     .sort((a, b) => b.totalWorkHours - a.totalWorkHours);
 
+  const dailyTimephasedBuckets = Array.from(tpByIsoDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dateIso, vals]) => ({
+      dateIso,
+      dateJalali: gregorianIsoToJalali(dateIso) ?? dateIso,
+      planHrs: Math.round(vals.planHrs),
+      actualHrs: Math.round(vals.actualHrs),
+    }));
+
+  const headerStartJalali = projectStartIso ? gregorianIsoToJalali(projectStartIso) : null;
+  const headerFinishJalali = projectFinishIso ? gregorianIsoToJalali(projectFinishIso) : null;
+  const statusDateJalali = statusDateIso ? gregorianIsoToJalali(statusDateIso) ?? undefined : undefined;
+
+  let detectedReportDay: number | undefined;
+  if (originMs !== null && statusDateMs !== null && statusDateMs >= originMs) {
+    detectedReportDay = Math.max(
+      1,
+      Math.min(maxDuration, Math.round((statusDateMs - originMs) / 86400000) + 1)
+    );
+  } else if (originMs !== null && dailyTimephasedBuckets.length > 0) {
+    const actualBuckets = dailyTimephasedBuckets.filter((b) => b.actualHrs > 0);
+    const lastAct = actualBuckets[actualBuckets.length - 1];
+    const lastMs = lastAct ? parseIsoDayMs(lastAct.dateIso) : null;
+    if (lastMs !== null && lastMs >= originMs) {
+      detectedReportDay = Math.max(
+        1,
+        Math.min(maxDuration, Math.round((lastMs - originMs) / 86400000) + 1)
+      );
+    }
+  }
+
   return {
     fileName,
     fileType: 'xml',
@@ -446,15 +518,19 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     suggestedMapping: suggestColumnMapping(headers),
     projectMeta: {
       projectName: projectTitle,
-      startDateJalali: minJalaliStart || undefined,
-      finishDateJalali: maxJalaliFinish || undefined,
+      startDateJalali: headerStartJalali || minJalaliStart || undefined,
+      finishDateJalali: headerFinishJalali || maxJalaliFinish || undefined,
+      statusDateJalali,
+      detectedReportDay,
       totalDurationDays: computedDurationDays ?? maxDuration,
       totalBaselineHours,
+      totalActualHours,
       milestoneCount,
       criticalCount,
       missingSupervisorsCount,
       missingHeadcountCount,
       resourcesFound,
+      dailyTimephasedBuckets,
     },
   };
 }

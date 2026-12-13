@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Edit3,
@@ -6,6 +6,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -38,6 +39,7 @@ interface CriticalPathModuleProps {
   onDeleteTask: (taskId: string) => void;
   onAddAchievement: (ach: DailyAchievement) => void;
   onDeleteAchievement: (id: string) => void;
+  onOpenMspImport?: () => void;
 }
 
 const STATUS_FILTER_OPTIONS: Array<{ value: TaskStatus | 'ALL'; label: string }> = [
@@ -60,6 +62,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
   onDeleteTask,
   onAddAchievement,
   onDeleteAchievement,
+  onOpenMspImport,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'ALL'>('ALL');
@@ -121,6 +124,10 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
       return true;
     });
   }, [tasks, filters.discipline, filters.area, statusFilter, criticalOnly, searchQuery]);
+
+  useEffect(() => {
+    setPageIndex(0);
+  }, [searchQuery, statusFilter, criticalOnly, filters.discipline, filters.area]);
 
   const totalPages = Math.max(1, Math.ceil(visibleTasks.length / pageSize));
   const safePageIndex = Math.min(pageIndex, totalPages - 1);
@@ -269,14 +276,26 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
               هر فعالیت واردشده از MS Project قابل ویرایش مستقیم است؛ سلول‌های اصلاح‌شده با نشانگر «ویرایش دستی» مشخص و قابل بازگردانی به مقدار اصلی MSP هستند
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0 self-start cursor-pointer"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            افزودن فعالیت کلیدی جدید
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
+            {onOpenMspImport && (
+              <button
+                type="button"
+                onClick={onOpenMspImport}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                بارگذاری XML / اکسل MSP
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              افزودن فعالیت کلیدی جدید
+            </button>
+          </div>
         </div>
 
         {/* Add Task Inline Form */}
@@ -388,6 +407,20 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   max={100}
                   value={newTask.percentComplete}
                   onChange={(e) => setNewTask({ ...newTask, percentComplete: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="new-task-plan-pct" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  پیشرفت برنامه‌ای مبنا (%)
+                </label>
+                <input
+                  id="new-task-plan-pct"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={newTask.plannedPercentAtDay10}
+                  onChange={(e) => setNewTask({ ...newTask, plannedPercentAtDay10: e.target.value })}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums"
                 />
               </div>

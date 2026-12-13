@@ -1,7 +1,7 @@
 import { createInitialProjectState } from '../data/seedData';
 import type { OverhaulProjectState, OverhaulTask } from '../types/overhaul';
 
-export const STORAGE_KEY = 'nghsco_overhaul_command_center_v3';
+export const STORAGE_KEY = 'nghsco_overhaul_command_center_v5';
 export const THEME_STORAGE_KEY = 'nghsco_overhaul_theme_v1';
 
 export function deduplicateTasks(tasks: OverhaulTask[]): OverhaulTask[] {
@@ -62,6 +62,25 @@ export function loadProjectState(): OverhaulProjectState {
       issues: Array.isArray(parsed.issues) ? parsed.issues : base.issues,
       achievements: Array.isArray(parsed.achievements) ? parsed.achievements : base.achievements,
       directives: Array.isArray(parsed.directives) ? parsed.directives : base.directives,
+      customReportConfig: parsed.customReportConfig
+        ? {
+            ...base.customReportConfig!,
+            ...parsed.customReportConfig,
+            visibleWidgets: {
+              ...base.customReportConfig!.visibleWidgets,
+              ...(parsed.customReportConfig.visibleWidgets ?? {}),
+            },
+            widgetTitles: {
+              ...base.customReportConfig!.widgetTitles,
+              ...(parsed.customReportConfig.widgetTitles ?? {}),
+            },
+            widgetOrder:
+              Array.isArray(parsed.customReportConfig.widgetOrder) &&
+              parsed.customReportConfig.widgetOrder.length > 0
+                ? parsed.customReportConfig.widgetOrder
+                : base.customReportConfig!.widgetOrder,
+          }
+        : base.customReportConfig,
     };
   } catch {
     return createInitialProjectState();
@@ -137,5 +156,19 @@ export function parseProjectBackupJson(jsonText: string): OverhaulProjectState {
     issues: Array.isArray(candidate.issues) ? candidate.issues : base.issues,
     achievements: Array.isArray(candidate.achievements) ? candidate.achievements : base.achievements,
     directives: Array.isArray(candidate.directives) ? candidate.directives : base.directives,
+    customReportConfig: candidate.customReportConfig
+      ? {
+          ...base.customReportConfig!,
+          ...candidate.customReportConfig,
+          visibleWidgets: {
+            ...base.customReportConfig!.visibleWidgets,
+            ...(candidate.customReportConfig.visibleWidgets ?? {}),
+          },
+          widgetTitles: {
+            ...base.customReportConfig!.widgetTitles,
+            ...(candidate.customReportConfig.widgetTitles ?? {}),
+          },
+        }
+      : base.customReportConfig,
   };
 }

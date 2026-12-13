@@ -19,6 +19,8 @@ import type {
 } from '../types/overhaul';
 import {
   computeDataSheetSnapshot,
+  getTaskActualPctAtDay,
+  getTaskPlannedPctAtDay,
   type DimensionMetric,
   type ExecutiveKpiSummary,
   type HeatmapCell,
@@ -46,6 +48,8 @@ import { MSP_EXPORT_MAP_FIELDS } from '../utils/mspParser';
 import { exportElementToA4Pdf } from '../utils/pdfExport';
 import { downloadMasterRawInputTemplate } from '../utils/rawTemplateWorkbook';
 import { exportProjectBackupJson, parseProjectBackupJson } from '../utils/storage';
+import { BrandLogo } from './BrandLogo';
+import { DigitalSignatureMark } from './DigitalSignatureBadge';
 
 interface PrintExportStudioProps {
   state: OverhaulProjectState;
@@ -117,8 +121,8 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
   const printSheetRef = useRef<HTMLElement>(null);
 
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(state.dataSheetRows),
-    [state.dataSheetRows]
+    () => computeDataSheetSnapshot(state.dataSheetRows, filters.reportDay),
+    [state.dataSheetRows, filters.reportDay]
   );
 
   const reportDayDate =
@@ -223,12 +227,21 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
     }
   };
 
+  const effectiveDay = Math.min(filters.reportDay, state.currentReportDay);
   const top5Critical = [...state.tasks]
     .filter((t) => t.critical)
-    .sort((a, b) => a.percentComplete - a.plannedPercentAtDay10 - (b.percentComplete - b.plannedPercentAtDay10))
+    .map((t) => {
+      const plannedAtDay = Math.round(
+        getTaskPlannedPctAtDay(t, filters.reportDay, state.currentReportDay)
+      );
+      const actualAtDay = Math.round(
+        getTaskActualPctAtDay(t, effectiveDay, state.currentReportDay, state.dailyProgress)
+      );
+      return { task: t, plannedAtDay, actualAtDay, variance: actualAtDay - plannedAtDay };
+    })
+    .sort((a, b) => a.variance - b.variance)
     .slice(0, 5);
 
-  const effectiveDay = Math.min(filters.reportDay, state.currentReportDay);
   const activeManpowerLog =
     state.manpowerLogs.find((m) => m.day === effectiveDay) ??
     state.manpowerLogs[state.manpowerLogs.length - 1];
@@ -409,16 +422,19 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
           ref={printSheetRef}
           className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[1120px] mx-auto space-y-4"
         >
-          <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
-            <div>
-              <h1 className="text-lg font-extrabold text-slate-900">
-                گزارش روزانه یک‌صفحه‌ای مدیرعامل — اورهال زمستان ۱۴۰۵ واحد احیای مستقیم (PERED)
-              </h1>
-              <p className="text-xs text-slate-600 mt-0.5">
-                مجتمع فولاد غدیر نی‌ریز (NGHSCO) · فایل مبنا: {state.mspFileName}
-              </p>
+          <header className="flex items-center justify-between gap-4 border-b-2 border-slate-900 pb-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <BrandLogo imgClassName="h-11 w-auto object-contain" framed={false} />
+              <div>
+                <h1 className="text-lg font-extrabold text-slate-900">
+                  گزارش روزانه یک‌صفحه‌ای مدیرعامل — اورهال زمستان ۱۴۰۵ واحد احیای مستقیم (PERED)
+                </h1>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  مجتمع فولاد غدیر نی‌ریز (NGHSCO) · فایل مبنا: {state.mspFileName}
+                </p>
+              </div>
             </div>
-            <div className="text-left text-xs tabular-nums">
+            <div className="text-left text-xs tabular-nums shrink-0">
               <div className="font-bold text-slate-900">
                 روز گزارش: روز {toPersianDigits(filters.reportDay)} از {toPersianDigits(state.totalDurationDays)}
               </div>
@@ -459,9 +475,9 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </div>
             </div>
             <div className="p-2.5 rounded-lg border border-slate-200 bg-emerald-50">
-              <div className="text-[10px] text-slate-600">پرمیت‌های HSE و هوا</div>
+              <div className="text-[10px] text-slate-600">شرایط جوی سایت نی‌ریز</div>
               <div className="text-sm font-extrabold text-emerald-800 mt-1">
-                {formatNumberFa(kpis.activePermitsTotal)} پرمیت فعال · {toPersianDigits(kpis.tempMin)}°/{toPersianDigits(kpis.tempMax)}°
+                {toPersianDigits(kpis.tempMin)}° تا {toPersianDigits(kpis.tempMax)}°C · {kpis.weatherCondition}
               </div>
             </div>
           </div>
@@ -512,7 +528,7 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
 
             <div className="md:col-span-5 p-2.5 rounded-lg border border-slate-200 flex flex-col justify-between">
               <div className="text-[10.5px] font-bold text-slate-800 mb-1.5">
-                گیت‌های تحویل بین‌واحدی PERED (آمادگی MC و PTW)
+                گیت‌های تحویل بین‌واحدی PERED (آمادگی مکانیکال MC)
               </div>
               <div className="grid grid-cols-3 gap-1.5 text-right">
                 {state.coordinationStages.slice(0, 6).map((st) => (
@@ -535,8 +551,8 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
                         }}
                       />
                     </div>
-                    <div className="mt-0.5 text-[8.5px] text-slate-500 tabular-nums">
-                      PTW: {formatNumberFa(st.activePermits)}
+                    <div className="mt-0.5 text-[8.5px] text-slate-500 truncate">
+                      {st.handoffTo}
                     </div>
                   </div>
                 ))}
@@ -660,11 +676,11 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {top5Critical.map((t) => (
+                  {top5Critical.map(({ task: t, plannedAtDay, actualAtDay }) => (
                     <tr key={t.id}>
                       <td className="py-1.5 pl-2 font-semibold">{t.taskName}</td>
                       <td className="py-1.5 px-1 text-center tabular-nums whitespace-nowrap font-bold">
-                        {formatPercentFa(t.percentComplete, 0)} / {formatPercentFa(t.plannedPercentAtDay10, 0)}
+                        {formatPercentFa(actualAtDay, 0)} / {formatPercentFa(plannedAtDay, 0)}
                       </td>
                       <td className="py-1.5 pr-1 text-slate-600">{t.correctiveAction}</td>
                     </tr>
@@ -685,6 +701,14 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </ul>
             </div>
           </div>
+
+          <footer className="pt-2 border-t border-slate-200 flex items-center justify-between text-[9.5px] text-slate-500">
+            <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · گزارش مدیریتی اورهال PERED</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span dir="ltr" className="font-semibold text-slate-700">Masoud A.</span>
+              <DigitalSignatureMark size={16} variant="light-bg" />
+            </span>
+          </footer>
         </article>
       )}
 
@@ -694,16 +718,19 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
           ref={printSheetRef}
           className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5"
         >
-          <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
-            <div>
-              <h1 className="text-lg font-extrabold">
-                گزارش تحلیلی کامل روزانه اورهال — واحد احیای مستقیم (PERED)
-              </h1>
-              <p className="text-xs text-slate-600 mt-0.5">
-                مجتمع فولاد غدیر نی‌ریز (NGHSCO) · روز {toPersianDigits(filters.reportDay)} ({toPersianDigits(reportDayDate)})
-              </p>
+          <header className="flex items-center justify-between gap-4 border-b-2 border-slate-900 pb-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <BrandLogo imgClassName="h-10 w-auto object-contain" framed={false} />
+              <div>
+                <h1 className="text-lg font-extrabold">
+                  گزارش تحلیلی کامل روزانه اورهال — واحد احیای مستقیم (PERED)
+                </h1>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  مجتمع فولاد غدیر نی‌ریز (NGHSCO) · روز {toPersianDigits(filters.reportDay)} ({toPersianDigits(reportDayDate)})
+                </p>
+              </div>
             </div>
-            <div className="text-left text-xs tabular-nums font-bold">
+            <div className="text-left text-xs tabular-nums font-bold shrink-0">
               پیشرفت واقعی: {formatPercentFa(kpis.actualProgressPct)} | SPI: {formatNumberFa(kpis.spi, 2)}
             </div>
           </header>
@@ -806,6 +833,14 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </tbody>
             </table>
           </div>
+
+          <footer className="pt-2 border-t border-slate-200 flex items-center justify-between text-[9.5px] text-slate-500">
+            <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · گزارش فنی کامل روزانه PERED</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span dir="ltr" className="font-semibold text-slate-700">Masoud A.</span>
+              <DigitalSignatureMark size={16} variant="light-bg" />
+            </span>
+          </footer>
         </article>
       )}
 
@@ -815,16 +850,19 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
           ref={printSheetRef}
           className="print-sheet rounded-xl border border-slate-300 bg-white text-slate-900 p-6 shadow-sm max-w-[900px] mx-auto space-y-5"
         >
-          <header className="flex items-center justify-between border-b-2 border-slate-900 pb-3">
-            <div>
-              <h1 className="text-lg font-extrabold">
-                گزارش عملکرد پیمانکاران، حضور نفرات و بهره‌وری سایت
-              </h1>
-              <p className="text-xs text-slate-600 mt-0.5">
-                مجتمع فولاد غدیر نی‌ریز (NGHSCO) · روز {toPersianDigits(effectiveDay)} ({toPersianDigits(activeManpowerLog?.dateJalali ?? reportDayDate)})
-              </p>
+          <header className="flex items-center justify-between gap-4 border-b-2 border-slate-900 pb-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <BrandLogo imgClassName="h-10 w-auto object-contain" framed={false} />
+              <div>
+                <h1 className="text-lg font-extrabold">
+                  گزارش عملکرد پیمانکاران، حضور نفرات و بهره‌وری سایت
+                </h1>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  مجتمع فولاد غدیر نی‌ریز (NGHSCO) · روز {toPersianDigits(effectiveDay)} ({toPersianDigits(activeManpowerLog?.dateJalali ?? reportDayDate)})
+                </p>
+              </div>
             </div>
-            <div className="text-left text-xs font-bold tabular-nums">
+            <div className="text-left text-xs font-bold tabular-nums shrink-0">
               کل حاضرین: {formatNumberFa(kpis.manpowerTodayTotal)} نفر (اوج: {formatNumberFa(kpis.manpowerPeakTotal)} نفر)
             </div>
           </header>
@@ -902,6 +940,14 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
               </tbody>
             </table>
           </div>
+
+          <footer className="pt-2 border-t border-slate-200 flex items-center justify-between text-[9.5px] text-slate-500">
+            <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · گزارش نیروی انسانی و پیمانکاران PERED</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span dir="ltr" className="font-semibold text-slate-700">Masoud A.</span>
+              <DigitalSignatureMark size={16} variant="light-bg" />
+            </span>
+          </footer>
         </article>
       )}
 

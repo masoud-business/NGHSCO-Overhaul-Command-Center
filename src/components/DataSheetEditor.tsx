@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { DailyDataSheetRow } from '../types/overhaul';
 import { computeDataSheetSnapshot } from '../utils/analytics';
+import { advanceJalaliDate } from '../utils/baselineBuilder';
 import { formatNum, formatPct, formatSignedHours, formatSignedPct, toPersianDigits } from '../utils/format';
 
 interface DataSheetEditorProps {
@@ -99,7 +100,14 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
   const snapshot = useMemo(() => computeDataSheetSnapshot(rows), [rows]);
 
   const updateNullableField = (day: number, field: NumericNullableKey, rawValue: string) => {
-    const val = parseCellNumber(rawValue);
+    let val = parseCellNumber(rawValue);
+    if (val !== null) {
+      if (field.endsWith('Pct')) {
+        val = Math.max(0, Math.min(100, val));
+      } else if (field !== 'minTemp' && field !== 'maxTemp') {
+        val = Math.max(0, val);
+      }
+    }
     const updated = rows.map((row) => {
       if (row.day !== day) return row;
       const next: DailyDataSheetRow = { ...row, [field]: val };
@@ -126,7 +134,8 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
   };
 
   const updateRequiredField = (day: number, field: NumericRequiredKey, rawValue: string) => {
-    const val = parseCellNumber(rawValue) ?? 0;
+    let val = parseCellNumber(rawValue) ?? 0;
+    val = field.endsWith('Pct') ? Math.max(0, Math.min(100, val)) : Math.max(0, val);
     const updated = rows.map((row) => {
       if (row.day !== day) return row;
       const next: DailyDataSheetRow = { ...row, [field]: val };
@@ -155,9 +164,10 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
   const handleAddDay = () => {
     const last = rows[rows.length - 1];
     const nextDay = (last?.day ?? 0) + 1;
+    const nextDateJalali = last?.dateJalali ? advanceJalaliDate(last.dateJalali, 1) : '1405/09/18';
     const newRow: DailyDataSheetRow = {
       day: nextDay,
-      dateJalali: `1405/10/${String(nextDay).padStart(2, '0')}`,
+      dateJalali: nextDateJalali,
       overhaulActualHrs: null,
       mechanicalActualHrs: null,
       electricalActualHrs: null,
@@ -174,14 +184,14 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
       coreActualPct: null,
       mhuActualPct: null,
       utilityActualPct: null,
-      overhaulPlanHrs: last?.overhaulPlanHrs ?? 31767,
-      mechanicalPlanHrs: last?.mechanicalPlanHrs ?? 25206,
-      electricalPlanHrs: last?.electricalPlanHrs ?? 1912,
-      instrumentationPlanHrs: last?.instrumentationPlanHrs ?? 1573,
-      refractoryPlanHrs: last?.refractoryPlanHrs ?? 3076,
-      corePlanHrs: last?.corePlanHrs ?? 19116,
-      mhuPlanHrs: last?.mhuPlanHrs ?? 5455,
-      utilityPlanHrs: last?.utilityPlanHrs ?? 7196,
+      overhaulPlanHrs: last?.overhaulPlanHrs ?? 30296,
+      mechanicalPlanHrs: last?.mechanicalPlanHrs ?? 22960,
+      electricalPlanHrs: last?.electricalPlanHrs ?? 2487,
+      instrumentationPlanHrs: last?.instrumentationPlanHrs ?? 1895,
+      refractoryPlanHrs: last?.refractoryPlanHrs ?? 2954,
+      corePlanHrs: last?.corePlanHrs ?? 17140,
+      mhuPlanHrs: last?.mhuPlanHrs ?? 5504,
+      utilityPlanHrs: last?.utilityPlanHrs ?? 7652,
       overhaulPlanPct: 100,
       overhaulPlanFixPct: 100,
       minTemp: 0,

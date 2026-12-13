@@ -6,6 +6,7 @@ export type TaskStatus = 'completed' | 'on_track' | 'attention' | 'delayed' | 'h
 
 export type NavTab =
   | 'executive'
+  | 'custom_report'
   | 'charts'
   | 'matrix'
   | 'datasheet'
@@ -41,8 +42,8 @@ export interface UserPreferences {
 }
 
 /**
- * Exact row structure mirroring EVERY column of the attached Excel `Data` sheet
- * (Overhaul_1405-_Daily_Report.xlsx) for 100% manual registration and editing.
+ * Exact row structure mirroring EVERY column of the daily Data sheet
+ * (synced with Overhaul_1405_09_21.xml) for 100% manual registration and editing.
  */
 export interface DailyDataSheetRow {
   day: number;
@@ -164,6 +165,8 @@ export interface ContractorAttendance {
   plannedHeadcount: number;
   actualHeadcount: number;
   loggedManHours: number;
+  receiverName?: string;
+  activityDescription?: string;
 }
 
 export interface DailyManpowerLog {
@@ -210,9 +213,16 @@ export interface SupervisorProfile {
   code: string;
   fullName: string;
   roleTitle: string;
-  discipline: Discipline | 'Operations' | 'HSE' | 'Planning';
+  discipline:
+    | Discipline
+    | 'Operations'
+    | 'HSE'
+    | 'Planning'
+    | 'Management'
+    | 'Technical'
+    | 'General Services';
   area: PlantArea | 'All';
-  shift: 'روزکار' | 'شیفت A' | 'شیفت B' | 'شب‌کار' | 'مقیم ۲۴ ساعته';
+  shift: 'روزکار' | 'شیفت A' | 'شیفت B' | 'شیفت C' | 'شیفت D' | 'شب‌کار' | 'مقیم ۲۴ ساعته';
   phone: string;
   notes: string;
 }
@@ -225,6 +235,48 @@ export interface WorkPermitCategory {
   issuedToday: number;
   closedCount: number;
   notes: string;
+}
+
+export type CustomReportWidgetId =
+  | 'scurve'
+  | 'disc_gauges'
+  | 'daily_variance'
+  | 'disc_volume'
+  | 'area_bars'
+  | 'risks_donut'
+  | 'key_activities';
+
+export interface CustomReportKeyActivity {
+  id: string;
+  title: string;
+  progressPct: number;
+  linkedTaskId?: string;
+}
+
+export interface CustomReportRiskItem {
+  id: string;
+  label: string;
+  sharePct: number;
+  color: string;
+}
+
+export interface CustomReportConfig {
+  reportTitle: string;
+  companySubtitle: string;
+  dateLabel: string;
+  reportDateText: string;
+  dataSourceMode: 'live_sync' | 'custom_override';
+  headerBgColor: string;
+  accentGreenColor: string;
+  visibleWidgets: Record<CustomReportWidgetId, boolean>;
+  widgetOrder: CustomReportWidgetId[];
+  widgetTitles: Record<CustomReportWidgetId, string>;
+  manualOverhaulPct: number;
+  manualCumulativeHours: number;
+  manualTempMax: number;
+  manualTempMin: number;
+  keyActivities: CustomReportKeyActivity[];
+  dailyRisks: CustomReportRiskItem[];
 }
 
 export interface OverhaulProjectState {
@@ -251,6 +303,7 @@ export interface OverhaulProjectState {
   achievements: DailyAchievement[];
   directives: ExecutiveDirective[];
   executiveSummaryNote: string;
+  customReportConfig?: CustomReportConfig;
 }
 
 export interface GlobalFilters {
@@ -291,12 +344,21 @@ export interface MspImportPreview {
     projectName?: string;
     startDateJalali?: string;
     finishDateJalali?: string;
+    statusDateJalali?: string;
+    detectedReportDay?: number;
     totalDurationDays?: number;
     totalBaselineHours?: number;
+    totalActualHours?: number;
     milestoneCount?: number;
     criticalCount?: number;
     missingSupervisorsCount?: number;
     missingHeadcountCount?: number;
     resourcesFound?: MspXmlResourceSummary[];
+    dailyTimephasedBuckets?: Array<{
+      dateIso: string;
+      dateJalali: string;
+      planHrs: number;
+      actualHrs: number;
+    }>;
   };
 }

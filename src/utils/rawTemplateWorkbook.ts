@@ -167,7 +167,7 @@ export async function downloadMasterRawInputTemplate(
     row.getCell(4).dataValidation = {
       type: 'list',
       allowBlank: true,
-      formulae: ['"Mechanical,Electrical,Instrumentation,Refractory,Operations,HSE,Planning"'],
+      formulae: ['"Mechanical,Electrical,Instrumentation,Refractory,Operations,HSE,Planning,Management,Technical,General Services"'],
     };
     row.getCell(5).dataValidation = {
       type: 'list',
@@ -177,7 +177,7 @@ export async function downloadMasterRawInputTemplate(
     row.getCell(6).dataValidation = {
       type: 'list',
       allowBlank: true,
-      formulae: ['"روزکار,شیفت A,شیفت B,شب‌کار,مقیم ۲۴ ساعته"'],
+      formulae: ['"روزکار,شیفت A,شیفت B,شیفت C,شیفت D,شب‌کار,مقیم ۲۴ ساعته"'],
     };
   });
   wsSup.columns = [
@@ -474,27 +474,79 @@ export interface MasterTemplateImportResult {
   };
 }
 
+const VALID_SUPERVISOR_DISCIPLINES: SupervisorProfile['discipline'][] = [
+  'Mechanical',
+  'Electrical',
+  'Instrumentation',
+  'Refractory',
+  'Operations',
+  'HSE',
+  'Planning',
+  'Management',
+  'Technical',
+  'General Services',
+];
+
+const VALID_SUPERVISOR_SHIFTS: SupervisorProfile['shift'][] = [
+  'روزکار',
+  'شیفت A',
+  'شیفت B',
+  'شیفت C',
+  'شیفت D',
+  'شب‌کار',
+  'مقیم ۲۴ ساعته',
+];
+
+function inferSupervisorShift(rawShift: string, roleTitle: string): SupervisorProfile['shift'] {
+  const trimmed = rawShift.trim();
+  if (VALID_SUPERVISOR_SHIFTS.includes(trimmed as SupervisorProfile['shift'])) {
+    return trimmed as SupervisorProfile['shift'];
+  }
+  if (/شیفت\s*A|سرشیفت\s*A/i.test(roleTitle)) return 'شیفت A';
+  if (/شیفت\s*B|سرشیفت\s*B/i.test(roleTitle)) return 'شیفت B';
+  if (/شیفت\s*C|سرشیفت\s*C/i.test(roleTitle)) return 'شیفت C';
+  if (/شیفت\s*D|سرشیفت\s*D/i.test(roleTitle)) return 'شیفت D';
+  return 'روزکار';
+}
+
+const META_KEYS = new Set([
+  'projectName',
+  'plantUnit',
+  'overhaulCycle',
+  'chartStartDateJalali',
+  'startDateJalali',
+  'totalDurationDays',
+  'currentReportDay',
+  'overhaulManager',
+  'planningLead',
+  'hseLead',
+  'executiveSummaryNote',
+]);
+
 /**
- * Parses a filled NGHSCO_Overhaul_Master_Input_Template.xlsx workbook and merges/applies
- * all populated sheets cleanly into OverhaulProjectState.
+ * Parses a filled NGHSCO_Overhaul_Master_Input_Template (.xlsx or stacked .csv)
+ * from raw binary/string buffer and merges all populated sections into OverhaulProjectState.
  */
-export async function importMasterRawInputWorkbook(
-  file: File,
+export function parseMasterRawInputWorkbookBuffer(
+  rawInput: ArrayBuffer | Uint8Array | string,
+  fileName: string,
   currentState: OverhaulProjectState,
   zeroOutActuals = false
-): Promise<MasterTemplateImportResult> {
-  const buf = await file.arrayBuffer();
-  const isCsv = file.name.toLowerCase().endsWith('.csv');
+): MasterTemplateImportResult {
+  const isCsv = fileName.toLowerCase().endsWith('.csv');
   let wb: XLSX.WorkBook;
-  if (isCsv) {
-    const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+  if (typeof rawInput === 'string') {
+    wb = XLSX.read(rawInput, { type: 'string', raw: true });
+  } else if (isCsv) {
+    const bytes = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput);
+    const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
     const hasGarbled = utf8Text.includes('\uFFFD');
     const decodedText = hasGarbled
-      ? new TextDecoder('windows-1256', { fatal: false }).decode(buf)
+      ? new TextDecoder('windows-1256', { fatal: false }).decode(bytes)
       : utf8Text;
-    wb = XLSX.read(decodedText, { type: 'string' });
+    wb = XLSX.read(decodedText, { type: 'string', raw: true });
   } else {
-    wb = XLSX.read(buf, { type: 'array' });
+    wb = XLSX.read(rawInput, { type: 'array' });
   }
 
   let nextState: OverhaulProjectState = { ...currentState };
@@ -504,12 +556,121 @@ export async function importMasterRawInputWorkbook(
   let tasksCount = 0;
   let coordinationCount = 0;
 
-  // 1. Project Meta Sheet
+  let metaRowsAoa: unknown[][] | null = null;
+  let supRowsAoa: unknown[][] | null = null;
+  let conRowsAoa: unknown[][] | null = null;
+  let taskRowsAoa: unknown[][] | null = null;
+  let dsRowsAoa: unknown[][] | null = null;
+  let coordRowsAoa: unknown[][] | null = null;
+
   const metaSheetName = wb.SheetNames.find((n) => n.includes('مشخصات') || n.startsWith('01_'));
-  if (metaSheetName) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[metaSheetName], { header: 1 });
+  const supSheetName = wb.SheetNames.find((n) => n.includes('ناظر') || n.startsWith('02_'));
+  const conSheetName = wb.SheetNames.find((n) => n.includes('پیمانکار') || n.startsWith('03_'));
+  const taskSheetName = wb.SheetNames.find(
+    (n) => n.includes('Baseline') || n.includes('فعالیت') || n.startsWith('04_')
+  );
+  const dsSheetName = wb.SheetNames.find((n) => n.includes('Data') || n.startsWith('05_'));
+  const coordSheetName = wb.SheetNames.find((n) => n.includes('هماهنگی') || n.startsWith('06_'));
+
+  const isMultiSheetTemplate = Boolean(
+    metaSheetName || supSheetName || conSheetName || taskSheetName || dsSheetName || coordSheetName
+  );
+
+  if (isMultiSheetTemplate) {
+    if (metaSheetName) metaRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[metaSheetName], { header: 1 }).slice(2);
+    if (supSheetName) supRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[supSheetName], { header: 1 }).slice(2);
+    if (conSheetName) conRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[conSheetName], { header: 1 }).slice(2);
+    if (taskSheetName) taskRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[taskSheetName], { header: 1 }).slice(2);
+    if (dsSheetName) dsRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[dsSheetName], { header: 1 }).slice(1);
+    if (coordSheetName) coordRowsAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[coordSheetName], { header: 1 }).slice(2);
+  } else if (wb.SheetNames.length > 0) {
+    // Stacked single-sheet CSV/workbook parser
+    const allRows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], {
+      header: 1,
+      defval: '',
+    });
+
+    const collectedMeta: unknown[][] = [];
+    const collectedSups: unknown[][] = [];
+    const collectedCons: unknown[][] = [];
+    const collectedTasks: unknown[][] = [];
+    const collectedDs: unknown[][] = [];
+    const collectedCoords: unknown[][] = [];
+
+    let section: 'none' | 'sup' | 'con' | 'task' | 'ds' | 'coord' = 'none';
+
+    for (const r of allRows) {
+      const c0 = String(r[0] ?? '').trim();
+      const c1 = String(r[1] ?? '').trim();
+      const nonEmpty = r.some((cell) => String(cell ?? '').trim() !== '');
+
+      if (!nonEmpty) {
+        if (section === 'task' || section === 'ds' || section === 'coord') {
+          section = 'none';
+        }
+        continue;
+      }
+
+      if (META_KEYS.has(c0)) {
+        collectedMeta.push(r);
+        continue;
+      }
+      if (c0 === 'کد ناظر' && c1.includes('نام')) {
+        section = 'sup';
+        continue;
+      }
+      if (c0 === 'کد پیمانکار' && c1.includes('نام')) {
+        section = 'con';
+        continue;
+      }
+      if (c0.toUpperCase() === 'WBS' && c1.toLowerCase().includes('task')) {
+        section = 'task';
+        continue;
+      }
+      if (c0.toLowerCase() === 'day' && c1.toLowerCase() === 'date') {
+        section = 'ds';
+        collectedDs.push(r); // preserve header row at index 0
+        continue;
+      }
+      if (c0 === 'ترتیب' && c1.includes('عنوان')) {
+        section = 'coord';
+        continue;
+      }
+
+      if (/^OVR-\d+$/i.test(c0) && c1) {
+        collectedSups.push(r);
+        continue;
+      }
+      if (/^XML-R\d+$/i.test(c0) && c1) {
+        collectedCons.push(r);
+        continue;
+      }
+
+      if (section === 'sup' && c1 && !c0.startsWith('لیست ') && !c0.startsWith('فایل ')) {
+        collectedSups.push(r);
+      } else if (section === 'con' && c1 && !c0.startsWith('لیست ') && !c0.startsWith('جدول ')) {
+        collectedCons.push(r);
+      } else if (section === 'task' && c1 && !c0.startsWith('اختیاری')) {
+        collectedTasks.push(r);
+      } else if (section === 'ds' && /^\d+$/.test(c0)) {
+        collectedDs.push(r);
+      } else if (section === 'coord' && c1 && /^\d+$/.test(c0)) {
+        collectedCoords.push(r);
+      }
+    }
+
+    if (collectedMeta.length > 0) metaRowsAoa = collectedMeta;
+    if (collectedSups.length > 0) supRowsAoa = collectedSups;
+    if (collectedCons.length > 0) conRowsAoa = collectedCons;
+    if (collectedTasks.length > 0) taskRowsAoa = collectedTasks;
+    if (collectedDs.length > 1) dsRowsAoa = collectedDs;
+    if (collectedCoords.length > 0) coordRowsAoa = collectedCoords;
+  }
+
+  // 1. Project Meta Section
+  if (metaRowsAoa) {
     const metaMap = new Map<string, string>();
-    rows.slice(2).forEach((r) => {
+    metaRowsAoa.forEach((r) => {
       const key = String(r[0] ?? '').trim();
       const val = String(r[2] ?? '').trim();
       if (key && val) metaMap.set(key, val);
@@ -559,31 +720,31 @@ export async function importMasterRawInputWorkbook(
     }
   }
 
-  // 2. Supervisors Sheet
-  const supSheetName = wb.SheetNames.find((n) => n.includes('ناظر') || n.startsWith('02_'));
-  if (supSheetName) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[supSheetName], { header: 1 });
+  // 2. Supervisors Section
+  if (supRowsAoa) {
     const parsedSups: SupervisorProfile[] = [];
-    rows.slice(2).forEach((r, idx) => {
+    supRowsAoa.forEach((r, idx) => {
       const fullName = String(r[1] ?? '').trim();
       if (!fullName) return;
+      const roleTitle = String(r[2] ?? 'ناظر اجرایی').trim();
       const rawDisc = String(r[3] ?? 'Mechanical').trim();
-      const validDiscs = ['Mechanical', 'Electrical', 'Instrumentation', 'Refractory', 'Operations', 'HSE', 'Planning'];
-      const discipline = (validDiscs.includes(rawDisc) ? rawDisc : normalizeDiscipline(rawDisc)) as SupervisorProfile['discipline'];
+      const discipline = (
+        VALID_SUPERVISOR_DISCIPLINES.includes(rawDisc as SupervisorProfile['discipline'])
+          ? rawDisc
+          : normalizeDiscipline(rawDisc)
+      ) as SupervisorProfile['discipline'];
       const rawArea = String(r[4] ?? 'All').trim();
       const area = (['Core', 'MHU', 'Utility', 'All'].includes(rawArea) ? rawArea : 'All') as SupervisorProfile['area'];
-      const rawShift = String(r[5] ?? 'روزکار').trim();
-      const validShifts: SupervisorProfile['shift'][] = ['روزکار', 'شیفت A', 'شیفت B', 'شب‌کار', 'مقیم ۲۴ ساعته'];
-      const shift = (validShifts.includes(rawShift as SupervisorProfile['shift']) ? rawShift : 'روزکار') as SupervisorProfile['shift'];
+      const shift = inferSupervisorShift(String(r[5] ?? ''), roleTitle);
       parsedSups.push({
         id: `SUP-IMP-${idx + 1}`,
         code: String(r[0] ?? `OVR-${String(idx + 1).padStart(2, '0')}`).trim(),
         fullName,
-        roleTitle: String(r[2] ?? 'ناظر اجرایی').trim(),
+        roleTitle,
         discipline,
         area,
         shift,
-        phone: String(r[6] ?? '—').trim(),
+        phone: String(r[6] ?? '—').trim() || '—',
         notes: String(r[7] ?? '').trim(),
       });
     });
@@ -593,12 +754,10 @@ export async function importMasterRawInputWorkbook(
     }
   }
 
-  // 3. Contractors Sheet
-  const conSheetName = wb.SheetNames.find((n) => n.includes('پیمانکار') || n.startsWith('03_'));
+  // 3. Contractors Section
   let parsedContractors: ContractorAttendance[] = [];
-  if (conSheetName) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[conSheetName], { header: 1 });
-    rows.slice(2).forEach((r, idx) => {
+  if (conRowsAoa) {
+    conRowsAoa.forEach((r, idx) => {
       const name = String(r[1] ?? '').trim();
       if (!name) return;
       const rawType = String(r[2] ?? 'contractor').toLowerCase();
@@ -635,21 +794,22 @@ export async function importMasterRawInputWorkbook(
     }
   }
 
-  // 4. MSP Baseline Tasks Sheet -> rebuild entire baseline S-Curve cleanly!
-  const taskSheetName = wb.SheetNames.find((n) => n.includes('Baseline') || n.includes('فعالیت') || n.startsWith('04_'));
-  if (taskSheetName) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[taskSheetName], { header: 1 });
+  // 4. MSP Baseline Tasks Section -> rebuild entire baseline S-Curve cleanly!
+  if (taskRowsAoa) {
     const importedTasks: OverhaulTask[] = [];
-    rows.slice(2).forEach((r, idx) => {
+    taskRowsAoa.forEach((r, idx) => {
       const taskName = String(r[1] ?? '').trim();
       if (!taskName) return;
       const discipline = normalizeDiscipline(r[2] || taskName);
       const area = normalizeArea(r[3] || taskName) as PlantArea;
-      const baselineWork = Math.max(10, Math.round(parseNumericCell(r[4])));
+      const baselineWork = Math.max(0, Math.round(parseNumericCell(r[4])));
       const actualWork = Math.max(0, Math.round(parseNumericCell(r[5])));
       const percentComplete = parsePercent(r[6]);
       const startDay = Math.max(1, Math.round(parseNumericCell(r[7]) || 1));
-      const finishDay = Math.max(startDay, Math.round(parseNumericCell(r[8]) || Math.min(nextState.totalDurationDays, startDay + 5)));
+      const finishDay = Math.max(
+        startDay,
+        Math.round(parseNumericCell(r[8]) || Math.min(nextState.totalDurationDays, startDay + 5))
+      );
       const critStr = String(r[9] ?? '').toLowerCase();
       const critical = critStr === 'yes' || critStr === 'true' || critStr === '1' || critStr === 'بله';
 
@@ -684,10 +844,11 @@ export async function importMasterRawInputWorkbook(
         projectName: nextState.projectName,
         plantUnit: nextState.plantUnit,
         overhaulCycle: nextState.overhaulCycle,
+        chartStartDateJalali: nextState.chartStartDateJalali || nextState.startDateJalali,
         startDateJalali: nextState.startDateJalali,
         totalDurationDays: nextState.totalDurationDays,
         currentReportDay: nextState.currentReportDay,
-        fileName: file.name,
+        fileName,
         zeroOutActuals,
         keepSupervisors: true,
         keepContractors: parsedContractors.length > 0,
@@ -696,29 +857,47 @@ export async function importMasterRawInputWorkbook(
   }
 
   // 5. Optional Daily Data Sheet partial override
-  const dsSheetName = wb.SheetNames.find((n) => n.includes('Data') || n.startsWith('05_'));
-  if (dsSheetName && !zeroOutActuals) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[dsSheetName], { header: 1 });
+  if (dsRowsAoa && dsRowsAoa.length > 1 && !zeroOutActuals) {
+    const headerRow = dsRowsAoa[0].map((h) => String(h ?? '').trim().toLowerCase());
+    const colIndex = (candidates: string[], fallbackIdx: number) => {
+      const found = headerRow.findIndex((h) => candidates.some((c) => h.includes(c)));
+      return found >= 0 ? found : fallbackIdx;
+    };
+
+    const idxDay = colIndex(['day'], 0);
+    const idxDate = colIndex(['date'], 1);
+    const idxPlanHrs = colIndex(['overhaul plan hrs'], 2);
+    const idxActHrs = colIndex(['overhaul actual hrs'], 3);
+    const idxPlanPct = colIndex(['overhaul plan %'], 4);
+    const idxActPct = colIndex(['overhaul actual %'], 5);
+    const idxMechAct = colIndex(['mechanical (actual)', 'mech actual'], 6);
+    const idxElecAct = colIndex(['electrial (actual)', 'electrical (actual)', 'elec actual'], 7);
+    const idxInstAct = colIndex(['instrumentation (actual)', 'inst actual'], 8);
+    const idxRefrAct = colIndex(['refractory (actual)', 'refr actual'], 9);
+    const idxMinTemp = colIndex(['min temp'], 10);
+    const idxWeather = colIndex(['weather'], 11);
+
     const parsedOverrides = new Map<number, Partial<DailyDataSheetRow>>();
-    rows.slice(2).forEach((r) => {
-      const day = Math.round(parseNumericCell(r[0]));
+    dsRowsAoa.slice(1).forEach((r) => {
+      const day = Math.round(parseNumericCell(r[idxDay]));
       if (day < 1) return;
       const optNum = (v: unknown) =>
         v === null || v === undefined || String(v).trim() === '' ? null : parseNumericCell(v);
       parsedOverrides.set(day, {
-        dateJalali: String(r[1] ?? '').trim() || undefined,
-        overhaulPlanHrs: optNum(r[2]) ?? undefined,
-        overhaulActualHrs: optNum(r[3]),
-        overhaulPlanPct: optNum(r[4]) ?? undefined,
-        overhaulActualPct: optNum(r[5]),
-        mechanicalActualHrs: optNum(r[6]),
-        electricalActualHrs: optNum(r[7]),
-        instrumentationActualHrs: optNum(r[8]),
-        refractoryActualHrs: optNum(r[9]),
-        minTemp: optNum(r[10]),
-        weather: String(r[11] ?? '').trim() || undefined,
+        dateJalali: String(r[idxDate] ?? '').trim() || undefined,
+        overhaulPlanHrs: optNum(r[idxPlanHrs]) ?? undefined,
+        overhaulActualHrs: optNum(r[idxActHrs]),
+        overhaulPlanPct: optNum(r[idxPlanPct]) ?? undefined,
+        overhaulActualPct: optNum(r[idxActPct]),
+        mechanicalActualHrs: optNum(r[idxMechAct]),
+        electricalActualHrs: optNum(r[idxElecAct]),
+        instrumentationActualHrs: optNum(r[idxInstAct]),
+        refractoryActualHrs: optNum(r[idxRefrAct]),
+        minTemp: optNum(r[idxMinTemp]),
+        weather: String(r[idxWeather] ?? '').trim() || undefined,
       });
     });
+
     if (parsedOverrides.size > 0) {
       nextState.dataSheetRows = nextState.dataSheetRows.map((row) => {
         const ov = parsedOverrides.get(row.day);
@@ -744,12 +923,10 @@ export async function importMasterRawInputWorkbook(
     }
   }
 
-  // 6. Coordination Stages Sheet
-  const coordSheetName = wb.SheetNames.find((n) => n.includes('هماهنگی') || n.startsWith('06_'));
-  if (coordSheetName) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[coordSheetName], { header: 1 });
+  // 6. Coordination Stages Section
+  if (coordRowsAoa) {
     const parsedStages: CoordinationStage[] = [];
-    rows.slice(2).forEach((r, idx) => {
+    coordRowsAoa.forEach((r, idx) => {
       const shortTitle = String(r[1] ?? '').trim();
       if (!shortTitle) return;
       const pct = Math.max(0, Math.min(100, Math.round(parseNumericCell(r[5]))));
@@ -798,4 +975,13 @@ export async function importMasterRawInputWorkbook(
       coordinationCount,
     },
   };
+}
+
+export async function importMasterRawInputWorkbook(
+  file: File,
+  currentState: OverhaulProjectState,
+  zeroOutActuals = false
+): Promise<MasterTemplateImportResult> {
+  const buf = await file.arrayBuffer();
+  return parseMasterRawInputWorkbookBuffer(buf, file.name, currentState, zeroOutActuals);
 }

@@ -104,6 +104,46 @@ export function jalaliToGregorianIso(jalaliDate: string): string | null {
   return `${gy}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}`;
 }
 
+function d2j(jdn: number): { jy: number; jm: number; jd: number } {
+  const { gy } = d2g(jdn);
+  let jy = gy - 621;
+  const r = jalCal(jy);
+  const jdn1f = g2d(gy, 3, r.march);
+  let k = jdn - jdn1f;
+  if (k >= 0) {
+    if (k <= 185) {
+      const jm = 1 + div(k, 31);
+      const jd = (k % 31) + 1;
+      return { jy, jm, jd };
+    } else {
+      k -= 186;
+    }
+  } else {
+    jy -= 1;
+    k += 179;
+    if (r.leap === 1) k += 1;
+  }
+  const jm = 7 + div(k, 30);
+  const jd = (k % 30) + 1;
+  return { jy, jm, jd };
+}
+
+/**
+ * Converts Gregorian 'YYYY-MM-DD' (or ISO timestamp) into Jalali 'YYYY/MM/DD'.
+ */
+export function gregorianIsoToJalali(isoDate: string): string | null {
+  const m = isoDate.trim().slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const gy = Number(m[1]);
+  const gm = Number(m[2]);
+  const gd = Number(m[3]);
+  if (gy < 1900 || gy > 2200 || gm < 1 || gm > 12 || gd < 1 || gd > 31) {
+    return null;
+  }
+  const { jy, jm, jd } = d2j(g2d(gy, gm, gd));
+  return `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+}
+
 export function wmoCodeToPersianWeather(code: number, windKmh: number): string {
   if (windKmh >= 42) return 'وزش باد شدید / محدودیت جرثقیل';
   if (windKmh >= 32) return 'باد نسبتاً شدید سایت';

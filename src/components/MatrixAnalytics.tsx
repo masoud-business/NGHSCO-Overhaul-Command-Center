@@ -61,7 +61,10 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
   chartAnimations = false,
   onSelectCellFilter,
 }) => {
-  const dsSnap = useMemo(() => computeDataSheetSnapshot(dataSheetRows), [dataSheetRows]);
+  const dsSnap = useMemo(
+    () => computeDataSheetSnapshot(dataSheetRows, filters.reportDay),
+    [dataSheetRows, filters.reportDay]
+  );
   const axisColor = isDark ? '#94A3B8' : '#64748B';
   const gridColor = isDark ? '#1E293B' : '#E2E8F0';
   const tooltipBg = isDark ? '#0F172A' : '#FFFFFF';
@@ -115,7 +118,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
             </p>
           </div>
           <div className="h-[290px] w-full" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <RadarChart cx="50%" cy="50%" outerRadius="72%" data={dsSnap.radarSeries}>
                 <PolarGrid stroke={gridColor} />
                 <PolarAngleAxis dataKey="subject" tick={{ fill: axisColor, fontSize: 11 }} />
@@ -173,7 +176,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
             </p>
           </div>
           <div className="h-[290px] w-full" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <BarChart
                 data={dsSnap.divergingVariance}
                 layout="vertical"
@@ -331,7 +334,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
             </p>
           </div>
           <div className="h-60 w-full" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <BarChart data={discChartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: axisColor, fontSize: 12 }} />
@@ -430,7 +433,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
             </p>
           </div>
           <div className="h-60 w-full" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <BarChart data={areaChartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: axisColor, fontSize: 12 }} />
