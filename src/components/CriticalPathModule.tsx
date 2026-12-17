@@ -19,14 +19,16 @@ import type {
 } from '../types/overhaul';
 import {
   AREA_LIST,
-  DISCIPLINE_LABELS,
   DISCIPLINE_LIST,
   STATUS_LABELS,
   formatNumberFa,
   formatPercentFa,
   formatSignedPercentFa,
+  getDisciplineLabel,
+  getStatusLabel,
   toPersianDigits,
 } from '../utils/format';
+import { translateAreaAny, useI18n } from '../utils/i18n';
 
 interface CriticalPathModuleProps {
   tasks: OverhaulTask[];
@@ -42,13 +44,13 @@ interface CriticalPathModuleProps {
   onOpenMspImport?: () => void;
 }
 
-const STATUS_FILTER_OPTIONS: Array<{ value: TaskStatus | 'ALL'; label: string }> = [
-  { value: 'ALL', label: 'همه وضعیت‌ها' },
-  { value: 'delayed', label: 'دارای تاخیر' },
-  { value: 'attention', label: 'نیازمند توجه' },
-  { value: 'on_track', label: 'در مسیر' },
-  { value: 'completed', label: 'تکمیل‌شده' },
-  { value: 'halted', label: 'متوقف' },
+const STATUS_FILTER_OPTIONS: Array<{ value: TaskStatus | 'ALL'; label: string; labelEn: string }> = [
+  { value: 'ALL', label: 'همه وضعیت‌ها', labelEn: 'All Statuses' },
+  { value: 'delayed', label: 'دارای تاخیر', labelEn: 'Delayed' },
+  { value: 'attention', label: 'نیازمند توجه', labelEn: 'Needs Attention' },
+  { value: 'on_track', label: 'در مسیر', labelEn: 'On Track' },
+  { value: 'completed', label: 'تکمیل‌شده', labelEn: 'Completed' },
+  { value: 'halted', label: 'متوقف', labelEn: 'Halted' },
 ];
 
 export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
@@ -64,6 +66,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
   onDeleteAchievement,
   onOpenMspImport,
 }) => {
+  const { lang, isEn, tr } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'ALL'>('ALL');
   const [criticalOnly, setCriticalOnly] = useState(false);
@@ -186,15 +189,19 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
     const planPct = Number(newTask.plannedPercentAtDay10);
 
     if (!trimmedName) {
-      setFormError('نام فعالیت الزامی است.');
+      setFormError(tr('نام فعالیت الزامی است.', 'Task name is required.'));
       return;
     }
     if (!Number.isFinite(baseWork) || baseWork <= 0) {
-      setFormError('نفر-ساعت مبنا باید عددی بزرگ‌تر از صفر باشد.');
+      setFormError(
+        tr('نفر-ساعت مبنا باید عددی بزرگ‌تر از صفر باشد.', 'Baseline work must be greater than zero.')
+      );
       return;
     }
     if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-      setFormError('درصد پیشرفت واقعی باید بین ۰ تا ۱۰۰ باشد.');
+      setFormError(
+        tr('درصد پیشرفت واقعی باید بین ۰ تا ۱۰۰ باشد.', 'Actual progress % must be between 0 and 100.')
+      );
       return;
     }
 
@@ -219,10 +226,10 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
       finishDateStr: '1405/10/16',
       critical: newTask.critical,
       status,
-      responsible: newTask.responsible.trim() || 'سرپرست اجرایی',
+      responsible: newTask.responsible.trim() || tr('سرپرست اجرایی', 'Execution Supervisor'),
       resourceNames: 'ثبت دستی در داشبورد',
       delayReason: newTask.delayReason.trim() || '—',
-      correctiveAction: newTask.correctiveAction.trim() || 'پایش روزانه',
+      correctiveAction: newTask.correctiveAction.trim() || tr('پایش روزانه', 'Daily Monitoring'),
       isManualOverride: true,
       overriddenFields: ['createdManually'],
     };
@@ -247,7 +254,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
   const handleAddAchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAchTitle.trim()) {
-      setAchError('عنوان دستاورد فنی را وارد کنید.');
+      setAchError(tr('عنوان دستاورد فنی را وارد کنید.', 'Please enter a technical achievement title.'));
       return;
     }
     setAchError('');
@@ -257,7 +264,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
       area: newAchArea,
       discipline: newAchDisc,
       title: newAchTitle.trim(),
-      impactNote: newAchImpact.trim() || 'ثبت در گزارش روزانه اورهال',
+      impactNote: newAchImpact.trim() || tr('ثبت در گزارش روزانه اورهال', 'Logged in Daily Overhaul Report'),
     });
     setNewAchTitle('');
     setNewAchImpact('');
@@ -270,10 +277,16 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              جدول جامع فعالیت‌های MSP، مسیر بحرانی و ویرایش دستی (Manual Override)
+              {tr(
+                'جدول جامع فعالیت‌های MSP، مسیر بحرانی و ویرایش دستی (Manual Override)',
+                'MSP WBS Activity Table, Critical Path & Manual Overrides'
+              )}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              هر فعالیت واردشده از MS Project قابل ویرایش مستقیم است؛ سلول‌های اصلاح‌شده با نشانگر «ویرایش دستی» مشخص و قابل بازگردانی به مقدار اصلی MSP هستند
+              {tr(
+                'هر فعالیت واردشده از MS Project قابل ویرایش مستقیم است؛ سلول‌های اصلاح‌شده با نشانگر «ویرایش دستی» مشخص و قابل بازگردانی به مقدار اصلی MSP هستند',
+                'Any MS Project task can be edited inline; modified rows show a "Manual Edit" badge and can be reverted to original MSP values.'
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
@@ -284,7 +297,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
-                بارگذاری XML / اکسل MSP
+                {tr('بارگذاری XML / اکسل MSP', 'Import MSP XML / Excel')}
               </button>
             )}
             <button
@@ -293,7 +306,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              افزودن فعالیت کلیدی جدید
+              {tr('افزودن فعالیت کلیدی جدید', 'Add Key Activity')}
             </button>
           </div>
         </div>
@@ -306,12 +319,12 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                ثبت فعالیت کلیدی یا بسته کاری جدید
+                {tr('ثبت فعالیت کلیدی یا بسته کاری جدید', 'Create New Key Task / Work Package')}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                aria-label="بستن فرم افزودن فعالیت"
+                aria-label={tr('بستن فرم افزودن فعالیت', 'Close Add Task Form')}
                 className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -325,33 +338,33 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
                 <label htmlFor="new-task-wbs" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  کد WBS
+                  {tr('کد WBS', 'WBS Code')}
                 </label>
                 <input
                   id="new-task-wbs"
                   type="text"
                   value={newTask.wbs}
                   onChange={(e) => setNewTask({ ...newTask, wbs: e.target.value })}
-                  placeholder="مثلاً 1.1.7"
+                  placeholder={tr('مثلاً 1.1.7', 'e.g. 1.1.7')}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
               <div className="md:col-span-3">
                 <label htmlFor="new-task-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  شرح فعالیت کلیدی *
+                  {tr('شرح فعالیت کلیدی *', 'Task Name *')}
                 </label>
                 <input
                   id="new-task-name"
                   type="text"
                   value={newTask.taskName}
                   onChange={(e) => setNewTask({ ...newTask, taskName: e.target.value })}
-                  placeholder="مثلاً تعویض شیر اضطراری خط گاز ریفرمر"
+                  placeholder={tr('مثلاً تعویض شیر اضطراری خط گاز ریفرمر', 'e.g. Reformer gas line emergency valve replacement')}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
               <div>
                 <label htmlFor="new-task-disc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  گرایش تخصصی
+                  {tr('گرایش تخصصی', 'Discipline')}
                 </label>
                 <select
                   id="new-task-disc"
@@ -361,14 +374,14 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                 >
                   {DISCIPLINE_LIST.map((d) => (
                     <option key={d} value={d}>
-                      {DISCIPLINE_LABELS[d]}
+                      {getDisciplineLabel(d, lang)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label htmlFor="new-task-area" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  ناحیه کارخانه
+                  {tr('ناحیه کارخانه', 'Plant Area')}
                 </label>
                 <select
                   id="new-task-area"
@@ -378,14 +391,14 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                 >
                   {AREA_LIST.map((a) => (
                     <option key={a} value={a}>
-                      {a}
+                      {translateAreaAny(a, lang, true)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label htmlFor="new-task-work" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  نفر-ساعت مبنا *
+                  {tr('نفر-ساعت مبنا *', 'Baseline Work (hrs) *')}
                 </label>
                 <input
                   id="new-task-work"
@@ -398,7 +411,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
               </div>
               <div>
                 <label htmlFor="new-task-pct" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  پیشرفت واقعی (%)
+                  {tr('پیشرفت واقعی (%)', 'Actual Progress (%)')}
                 </label>
                 <input
                   id="new-task-pct"
@@ -412,7 +425,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
               </div>
               <div>
                 <label htmlFor="new-task-plan-pct" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  پیشرفت برنامه‌ای مبنا (%)
+                  {tr('پیشرفت برنامه‌ای مبنا (%)', 'Planned Progress (%)')}
                 </label>
                 <input
                   id="new-task-plan-pct"
@@ -426,27 +439,27 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
               </div>
               <div>
                 <label htmlFor="new-task-resp" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  مسئول پیگیری
+                  {tr('مسئول پیگیری', 'Owner / Supervisor')}
                 </label>
                 <input
                   id="new-task-resp"
                   type="text"
                   value={newTask.responsible}
                   onChange={(e) => setNewTask({ ...newTask, responsible: e.target.value })}
-                  placeholder="نام مسئول اجرایی"
+                  placeholder={tr('نام مسئول اجرایی', 'Responsible engineer')}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
               <div className="md:col-span-2">
                 <label htmlFor="new-task-action" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  اقدام جبرانی / توضیحات اجرایی
+                  {tr('اقدام جبرانی / توضیحات اجرایی', 'Corrective Action / Notes')}
                 </label>
                 <input
                   id="new-task-action"
                   type="text"
                   value={newTask.correctiveAction}
                   onChange={(e) => setNewTask({ ...newTask, correctiveAction: e.target.value })}
-                  placeholder="اقدام اصلاحی یا وضعیت اجرا"
+                  placeholder={tr('اقدام اصلاحی یا وضعیت اجرا', 'Corrective action or status note')}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
@@ -458,7 +471,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                     onChange={(e) => setNewTask({ ...newTask, critical: e.target.checked })}
                     className="rounded border-slate-300"
                   />
-                  فعالیت در مسیر بحرانی است
+                  {tr('فعالیت در مسیر بحرانی است', 'Critical Path Activity')}
                 </label>
               </div>
             </div>
@@ -468,13 +481,13 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                 onClick={() => setShowAddForm(false)}
                 className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
               >
-                انصراف
+                {tr('انصراف', 'Cancel')}
               </button>
               <button
                 type="submit"
                 className="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-700 hover:bg-blue-800 text-white cursor-pointer"
               >
-                ذخیره فعالیت در برنامه
+                {tr('ذخیره فعالیت در برنامه', 'Save Task')}
               </button>
             </div>
           </form>
@@ -484,16 +497,19 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
           <div className="relative flex-1 max-w-md">
             <Search
-              className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className={`w-4 h-4 text-slate-400 absolute ${isEn ? 'left-3' : 'right-3'} top-1/2 -translate-y-1/2 pointer-events-none`}
               aria-hidden="true"
             />
             <input
               type="search"
-              aria-label="جستجو در فعالیت‌ها، کد WBS، مسئول یا دلیل تاخیر"
+              aria-label={tr('جستجو در فعالیت‌ها، کد WBS، مسئول یا دلیل تاخیر', 'Search tasks, WBS, owner, or delay reason')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجو بر اساس نام فعالیت، کد WBS، مسئول یا علت تاخیر..."
-              className="w-full pr-9 pl-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              placeholder={tr(
+                'جستجو بر اساس نام فعالیت، کد WBS، مسئول یا علت تاخیر...',
+                'Search by task name, WBS code, owner, or delay reason...'
+              )}
+              className={`w-full ${isEn ? 'pl-9 pr-3' : 'pr-9 pl-3'} py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600`}
             />
           </div>
 
@@ -510,7 +526,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  {opt.label}
+                  {isEn ? opt.labelEn : opt.label}
                 </button>
               ))}
             </div>
@@ -524,30 +540,33 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
-              فقط مسیر بحرانی
+              {tr('فقط مسیر بحرانی', 'Critical Only')}
             </button>
           </div>
         </div>
 
         {/* High-Density Editable Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-right border-collapse">
+          <table className={`w-full text-xs ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pl-3 font-medium">فعالیت و کد WBS</th>
-                <th className="py-2.5 px-2 font-medium text-center">وزن (نفر-ساعت)</th>
-                <th className="py-2.5 px-2 font-medium text-center w-40">نوار پیشرفت (واقعی / برنامه)</th>
-                <th className="py-2.5 px-2 font-medium text-center">انحراف</th>
-                <th className="py-2.5 px-2 font-medium text-center">وضعیت</th>
-                <th className="py-2.5 px-2 font-medium">مسئول و اقدام جبرانی</th>
-                <th className="py-2.5 pr-2 font-medium text-center">عملیات</th>
+                <th className={`py-2.5 ${isEn ? 'pr-3' : 'pl-3'} font-medium`}>{tr('فعالیت و کد WBS', 'Task & WBS Code')}</th>
+                <th className="py-2.5 px-2 font-medium text-center">{tr('وزن (نفر-ساعت)', 'Work (Man-Hrs)')}</th>
+                <th className="py-2.5 px-2 font-medium text-center w-40">{tr('نوار پیشرفت (واقعی / برنامه)', 'Progress (Actual / Plan)')}</th>
+                <th className="py-2.5 px-2 font-medium text-center">{tr('انحراف', 'Variance')}</th>
+                <th className="py-2.5 px-2 font-medium text-center">{tr('وضعیت', 'Status')}</th>
+                <th className="py-2.5 px-2 font-medium">{tr('مسئول و اقدام جبرانی', 'Owner & Corrective Action')}</th>
+                <th className={`py-2.5 ${isEn ? 'pl-2' : 'pr-2'} font-medium text-center`}>{tr('عملیات', 'Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {visibleTasks.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 text-center text-slate-500 dark:text-slate-400">
-                    هیچ فعالیتی با فیلترهای انتخاب‌شده یافت نشد. فیلتر جستجو یا وضعیت را تغییر دهید.
+                    {tr(
+                      'هیچ فعالیتی با فیلترهای انتخاب‌شده یافت نشد. فیلتر جستجو یا وضعیت را تغییر دهید.',
+                      'No tasks matched your active filters. Adjust the search query or status filter.'
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -566,21 +585,21 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                           : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <td className="py-3 pl-3 max-w-xs">
+                      <td className={`py-3 ${isEn ? 'pr-3' : 'pl-3'} max-w-xs`}>
                         <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                           {t.taskName}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span>WBS {toPersianDigits(t.wbs)}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{DISCIPLINE_LABELS[t.discipline]}</span>
+                          <span>{getDisciplineLabel(t.discipline, lang)}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{t.area}</span>
+                          <span>{translateAreaAny(t.area, lang)}</span>
                           {t.critical && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="font-semibold text-rose-700 dark:text-rose-400">
-                                مسیر بحرانی
+                                {tr('مسیر بحرانی', 'Critical Path')}
                               </span>
                             </>
                           )}
@@ -591,7 +610,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                                 data-testid={`manual-override-flag-${t.id}`}
                                 className="font-bold text-amber-700 dark:text-amber-400"
                               >
-                                ویرایش دستی
+                                {tr('ویرایش دستی', 'Manual Edit')}
                               </span>
                             </>
                           )}
@@ -603,13 +622,13 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                           {formatNumberFa(t.baselineWork)}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          وزن {formatPercentFa(weightPct, 1)}
+                          {tr(`وزن ${formatPercentFa(weightPct, 1)}`, `Wt ${formatPercentFa(weightPct, 1)}`)}
                         </div>
                         {isEditing ? (
                           <div className="mt-1">
                             <input
                               type="number"
-                              aria-label={`نفر-ساعت واقعی ${t.taskName}`}
+                              aria-label={`${tr('نفر-ساعت واقعی', 'Actual man-hours')} ${t.taskName}`}
                               value={editDraft.actualWork}
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, actualWork: e.target.value })
@@ -619,7 +638,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                           </div>
                         ) : (
                           <div className="text-[11px] text-blue-700 dark:text-blue-400 mt-0.5">
-                            واقعی: {formatNumberFa(t.actualWork)}
+                            {tr('واقعی:', 'Actual:')} {formatNumberFa(t.actualWork)}
                           </div>
                         )}
                       </td>
@@ -627,13 +646,15 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                       <td className="py-3 px-2 text-center tabular-nums">
                         {isEditing ? (
                           <div className="flex flex-col items-center gap-1">
-                            <label className="text-[10px] text-slate-500">درصد واقعی (%)</label>
+                            <label className="text-[10px] text-slate-500">
+                              {tr('درصد واقعی (%)', 'Actual (%)')}
+                            </label>
                             <input
                               type="number"
                               min={0}
                               max={100}
                               step={0.5}
-                              aria-label={`درصد پیشرفت ${t.taskName}`}
+                              aria-label={`${tr('درصد پیشرفت', 'Percent complete')} ${t.taskName}`}
                               value={editDraft.percentComplete}
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -657,7 +678,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                                 {formatPercentFa(t.percentComplete, 1)}
                               </span>
                               <span className="text-slate-500 dark:text-slate-400">
-                                برنامه {formatPercentFa(t.plannedPercentAtDay10, 0)}
+                                {tr('برنامه', 'Plan')} {formatPercentFa(t.plannedPercentAtDay10, 0)}
                               </span>
                             </div>
                             <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 relative overflow-hidden">
@@ -673,12 +694,12 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                               />
                               <div
                                 className="absolute top-0 bottom-0 w-0.5 bg-slate-900 dark:bg-white"
-                                style={{ right: `${Math.min(100, t.plannedPercentAtDay10)}%` }}
+                                style={{ [isEn ? 'left' : 'right']: `${Math.min(100, t.plannedPercentAtDay10)}%` }}
                               />
                             </div>
                             {t.isManualOverride && t.mspOriginal && (
                               <div className="text-[10px] text-amber-700 dark:text-amber-400 mt-1">
-                                مقدار اصلی MSP: {formatPercentFa(t.mspOriginal.percentComplete, 1)}
+                                {tr('مقدار اصلی MSP:', 'MSP Original:')} {formatPercentFa(t.mspOriginal.percentComplete, 1)}
                               </div>
                             )}
                           </div>
@@ -700,7 +721,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                       <td className="py-3 px-2 text-center whitespace-nowrap">
                         {isEditing ? (
                           <select
-                            aria-label={`وضعیت ${t.taskName}`}
+                            aria-label={`${tr('وضعیت', 'Status')} ${t.taskName}`}
                             value={editDraft.status}
                             onChange={(e) =>
                               setEditDraft({ ...editDraft, status: e.target.value as TaskStatus })
@@ -709,7 +730,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                           >
                             {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((st) => (
                               <option key={st} value={st}>
-                                {STATUS_LABELS[st]}
+                                {getStatusLabel(st, lang)}
                               </option>
                             ))}
                           </select>
@@ -725,7 +746,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                                 : 'text-blue-700 dark:text-blue-400'
                             }`}
                           >
-                            {STATUS_LABELS[t.status]}
+                            {getStatusLabel(t.status, lang)}
                           </span>
                         )}
                       </td>
@@ -735,32 +756,32 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                           <div className="space-y-1.5">
                             <input
                               type="text"
-                              aria-label="مسئول پیگیری"
+                              aria-label={tr('مسئول پیگیری', 'Owner')}
                               value={editDraft.responsible}
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, responsible: e.target.value })
                               }
-                              placeholder="مسئول پیگیری"
+                              placeholder={tr('مسئول پیگیری', 'Owner')}
                               className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                             />
                             <input
                               type="text"
-                              aria-label="دلیل تاخیر"
+                              aria-label={tr('دلیل تاخیر', 'Delay reason')}
                               value={editDraft.delayReason}
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, delayReason: e.target.value })
                               }
-                              placeholder="دلیل تاخیر"
+                              placeholder={tr('دلیل تاخیر', 'Delay reason')}
                               className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                             />
                             <input
                               type="text"
-                              aria-label="اقدام جبرانی"
+                              aria-label={tr('اقدام جبرانی', 'Corrective action')}
                               value={editDraft.correctiveAction}
                               onChange={(e) =>
                                 setEditDraft({ ...editDraft, correctiveAction: e.target.value })
                               }
-                              placeholder="اقدام جبرانی"
+                              placeholder={tr('اقدام جبرانی', 'Corrective action')}
                               className="w-full px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                             />
                           </div>
@@ -771,26 +792,26 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                             </div>
                             {t.delayReason && t.delayReason !== '—' && (
                               <div className="text-[11px] text-rose-700 dark:text-rose-400">
-                                علت تاخیر: {t.delayReason}
+                                {tr('علت تاخیر:', 'Delay cause:')} {t.delayReason}
                               </div>
                             )}
                             <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                              اقدام: {t.correctiveAction}
+                              {tr('اقدام:', 'Action:')} {t.correctiveAction}
                             </div>
                           </div>
                         )}
                       </td>
 
-                      <td className="py-3 pr-2 text-center whitespace-nowrap">
+                      <td className={`py-3 ${isEn ? 'pl-2' : 'pr-2'} text-center whitespace-nowrap`}>
                         <div className="inline-flex items-center gap-1">
                           {isEditing ? (
                             <>
                               <button
                                 type="button"
                                 onClick={() => commitInlineEdit(t)}
-                                aria-label={`ذخیره ویرایش ${t.taskName}`}
+                                aria-label={`${tr('ذخیره ویرایش', 'Save changes for')} ${t.taskName}`}
                                 className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                                title="ذخیره ویرایش دستی"
+                                title={tr('ذخیره ویرایش دستی', 'Save manual edit')}
                               >
                                 <Check className="w-3.5 h-3.5" />
                               </button>
@@ -800,9 +821,9 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                                   setEditingTaskId(null);
                                   setEditDraft(null);
                                 }}
-                                aria-label={`انصراف از ویرایش ${t.taskName}`}
+                                aria-label={`${tr('انصراف از ویرایش', 'Cancel editing')} ${t.taskName}`}
                                 className="p-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                                title="انصراف"
+                                title={tr('انصراف', 'Cancel')}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -812,9 +833,9 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                               <button
                                 type="button"
                                 onClick={() => startInlineEdit(t)}
-                                aria-label={`ویرایش دستی ${t.taskName}`}
+                                aria-label={`${tr('ویرایش دستی', 'Edit')} ${t.taskName}`}
                                 className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                                title="ویرایش دستی ردیف"
+                                title={tr('ویرایش دستی ردیف', 'Inline edit row')}
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -822,9 +843,9 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onRevertTaskToMsp(t.id)}
-                                  aria-label={`بازگردانی ${t.taskName} به مقدار MSP`}
+                                  aria-label={`${tr('بازگردانی به مقدار MSP', 'Revert to MSP value')} ${t.taskName}`}
                                   className="p-1.5 rounded-md text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/40 cursor-pointer"
-                                  title="بازگردانی به مقدار اصلی MSP"
+                                  title={tr('بازگردانی به مقدار اصلی MSP', 'Revert to MSP original')}
                                 >
                                   <RotateCcw className="w-3.5 h-3.5" />
                                 </button>
@@ -832,9 +853,9 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onDeleteTask(t.id)}
-                                aria-label={`حذف فعالیت ${t.taskName}`}
+                                aria-label={`${tr('حذف فعالیت', 'Delete task')} ${t.taskName}`}
                                 className="p-1.5 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                                title="حذف فعالیت"
+                                title={tr('حذف فعالیت', 'Delete task')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -854,17 +875,18 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
         {visibleTasks.length > 0 && (
           <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="text-slate-600 dark:text-slate-400 tabular-nums">
-              نمایش ردیف{' '}
-              <strong>{formatNumberFa(safePageIndex * pageSize + 1)}</strong> تا{' '}
+              {tr('نمایش ردیف', 'Showing rows')}{' '}
+              <strong>{formatNumberFa(safePageIndex * pageSize + 1)}</strong> {tr('تا', 'to')}{' '}
               <strong>
                 {formatNumberFa(Math.min((safePageIndex + 1) * pageSize, visibleTasks.length))}
               </strong>{' '}
-              از مجموع <strong>{formatNumberFa(visibleTasks.length)}</strong> فعالیت
+              {tr('از مجموع', 'of')} <strong>{formatNumberFa(visibleTasks.length)}</strong>{' '}
+              {tr('فعالیت', 'tasks')}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
-                <span>تعداد در صفحه:</span>
+                <span>{tr('تعداد در صفحه:', 'Per page:')}</span>
                 <select
                   value={pageSize}
                   onChange={(e) => {
@@ -873,10 +895,10 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   }}
                   className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
-                  <option value={25}>۲۵</option>
-                  <option value={50}>۵۰</option>
-                  <option value={100}>۱۰۰</option>
-                  <option value={250}>۲۵۰</option>
+                  <option value={25}>{toPersianDigits(25)}</option>
+                  <option value={50}>{toPersianDigits(50)}</option>
+                  <option value={100}>{toPersianDigits(100)}</option>
+                  <option value={250}>{toPersianDigits(250)}</option>
                 </select>
               </label>
 
@@ -887,10 +909,13 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
                   className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  قبلی
+                  {tr('قبلی', 'Previous')}
                 </button>
                 <span className="px-2 tabular-nums text-slate-700 dark:text-slate-300">
-                  صفحه {formatNumberFa(safePageIndex + 1)} از {formatNumberFa(totalPages)}
+                  {tr(
+                    `صفحه ${formatNumberFa(safePageIndex + 1)} از ${formatNumberFa(totalPages)}`,
+                    `Page ${formatNumberFa(safePageIndex + 1)} of ${formatNumberFa(totalPages)}`
+                  )}
                 </span>
                 <button
                   type="button"
@@ -898,7 +923,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
                   className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  بعدی
+                  {tr('بعدی', 'Next')}
                 </button>
               </div>
             </div>
@@ -906,53 +931,59 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
         )}
       </section>
 
-      {/* Daily Technical Achievements (آیتم‌های مهم) */}
+      {/* Daily Technical Achievements */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
         <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-          دستاوردهای فنی روزانه و آیتم‌های مهم اجراشده
+          {tr('دستاوردهای فنی روزانه و آیتم‌های مهم اجراشده', 'Daily Technical Achievements & Key Milestones')}
         </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-          ثبت فعالیت‌های شاخص تکمیل‌شده جهت درج در گزارش روزانه مدیرعامل (معادل شیت آیتم‌های مهم)
+          {tr(
+            'ثبت فعالیت‌های شاخص تکمیل‌شده جهت درج در گزارش روزانه مدیرعامل (معادل شیت آیتم‌های مهم)',
+            'Record completed flagship items for inclusion in the CEO Daily Report & Excel Brief'
+          )}
         </p>
 
         <form onSubmit={handleAddAchSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 mb-5">
           <input
             type="text"
-            aria-label="عنوان دستاورد فنی روزانه"
+            aria-label={tr('عنوان دستاورد فنی روزانه', 'Technical achievement title')}
             value={newAchTitle}
             onChange={(e) => setNewAchTitle(e.target.value)}
-            placeholder="شرح دستاورد فنی جدید (مثلاً تکمیل تست هیدرواستاتیک باندل B رکوپراتور)..."
+            placeholder={tr(
+              'شرح دستاورد فنی جدید (مثلاً تکمیل تست هیدرواستاتیک باندل B رکوپراتور)...',
+              'Describe new technical achievement (e.g., Hydrotest completion of Recuperator Bundle B)...'
+            )}
             className="md:col-span-5 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           />
           <input
             type="text"
-            aria-label="اثر فنی یا زمانی دستاورد"
+            aria-label={tr('اثر فنی یا زمانی دستاورد', 'Schedule or technical impact')}
             value={newAchImpact}
             onChange={(e) => setNewAchImpact(e.target.value)}
-            placeholder="اثر زمانی / فنی (اختیاری)"
+            placeholder={tr('اثر زمانی / فنی (اختیاری)', 'Schedule / technical impact (optional)')}
             className="md:col-span-3 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           />
           <select
-            aria-label="ناحیه دستاورد"
+            aria-label={tr('ناحیه دستاورد', 'Achievement area')}
             value={newAchArea}
             onChange={(e) => setNewAchArea(e.target.value as PlantArea)}
             className="md:col-span-1 px-2 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           >
             {AREA_LIST.map((a) => (
               <option key={a} value={a}>
-                {a}
+                {translateAreaAny(a, lang)}
               </option>
             ))}
           </select>
           <select
-            aria-label="گرایش دستاورد"
+            aria-label={tr('گرایش دستاورد', 'Achievement discipline')}
             value={newAchDisc}
             onChange={(e) => setNewAchDisc(e.target.value as Discipline)}
             className="md:col-span-1 px-2 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           >
             {DISCIPLINE_LIST.map((d) => (
               <option key={d} value={d}>
-                {DISCIPLINE_LABELS[d]}
+                {getDisciplineLabel(d, lang)}
               </option>
             ))}
           </select>
@@ -960,7 +991,7 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
             type="submit"
             className="md:col-span-2 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-blue-700 text-white hover:bg-slate-800 dark:hover:bg-blue-800 whitespace-nowrap cursor-pointer"
           >
-            ثبت دستاورد
+            {tr('ثبت دستاورد', 'Add Achievement')}
           </button>
         </form>
         {achError && <p className="text-xs text-rose-600 mb-3">{achError}</p>}
@@ -973,13 +1004,17 @@ export const CriticalPathModule: React.FC<CriticalPathModuleProps> = ({
                   {ach.title}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                  روز {toPersianDigits(ach.day)} · ناحیه {ach.area} · {DISCIPLINE_LABELS[ach.discipline]} — {ach.impactNote}
+                  {tr(
+                    `روز ${toPersianDigits(ach.day)} · ناحیه ${ach.area} · ${getDisciplineLabel(ach.discipline, lang)}`,
+                    `Day ${toPersianDigits(ach.day)} · Area ${translateAreaAny(ach.area, lang)} · ${getDisciplineLabel(ach.discipline, lang)}`
+                  )}{' '}
+                  — {ach.impactNote}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => onDeleteAchievement(ach.id)}
-                aria-label={`حذف دستاورد ${ach.title}`}
+                aria-label={`${tr('حذف دستاورد', 'Delete achievement')} ${ach.title}`}
                 className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5" />

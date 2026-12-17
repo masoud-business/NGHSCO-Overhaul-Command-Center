@@ -12,6 +12,7 @@ import type { DailyDataSheetRow } from '../types/overhaul';
 import { computeDataSheetSnapshot } from '../utils/analytics';
 import { advanceJalaliDate } from '../utils/baselineBuilder';
 import { formatNum, formatPct, formatSignedHours, formatSignedPct, toPersianDigits } from '../utils/format';
+import { translateWeatherText, useI18n } from '../utils/i18n';
 
 interface DataSheetEditorProps {
   rows: DailyDataSheetRow[];
@@ -21,12 +22,12 @@ interface DataSheetEditorProps {
 
 type ColumnGroupView = 'all' | 'actual_hrs' | 'actual_pct' | 'plan_hrs' | 'weather';
 
-const VIEW_TABS: { id: ColumnGroupView; label: string }[] = [
-  { id: 'actual_hrs', label: 'نفر-ساعت واقعی' },
-  { id: 'actual_pct', label: 'درصدهای پیشرفت و برنامه' },
-  { id: 'plan_hrs', label: 'نفر-ساعت برنامه‌ای' },
-  { id: 'weather', label: 'شرایط جوی و دما' },
-  { id: 'all', label: 'نمای کامل ۲۹ ستون' },
+const VIEW_TABS: { id: ColumnGroupView; label: string; labelEn: string }[] = [
+  { id: 'actual_hrs', label: 'نفر-ساعت واقعی', labelEn: 'Actual Man-Hrs' },
+  { id: 'actual_pct', label: 'درصدهای پیشرفت و برنامه', labelEn: 'Actual & Plan %' },
+  { id: 'plan_hrs', label: 'نفر-ساعت برنامه‌ای', labelEn: 'Planned Man-Hrs' },
+  { id: 'weather', label: 'شرایط جوی و دما', labelEn: 'Weather & Temp' },
+  { id: 'all', label: 'نمای کامل ۲۹ ستون', labelEn: 'Full 29-Col View' },
 ];
 
 type NumericNullableKey =
@@ -92,12 +93,13 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
   onChangeRows,
   onResetToAttachedExcel,
 }) => {
+  const { lang, isEn, tr } = useI18n();
   const [activeView, setActiveView] = useState<ColumnGroupView>('actual_hrs');
   const [autoSumOverhaul, setAutoSumOverhaul] = useState(true);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const snapshot = useMemo(() => computeDataSheetSnapshot(rows), [rows]);
+  const snapshot = useMemo(() => computeDataSheetSnapshot(rows, undefined, lang), [rows, lang]);
 
   const updateNullableField = (day: number, field: NumericNullableKey, rawValue: string) => {
     let val = parseCellNumber(rawValue);
@@ -356,15 +358,27 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
       }
 
       if (parsedRows.length === 0) {
-        setImportFeedback('سطر معتبری با ساختار شیت Data در فایل یافت نشد.');
+        setImportFeedback(
+          tr(
+            'سطر معتبری با ساختار شیت Data در فایل یافت نشد.',
+            'No valid rows matching the Data sheet layout were found.'
+          )
+        );
       } else {
         onChangeRows(parsedRows);
         setImportFeedback(
-          `تعداد ${formatNum(parsedRows.length)} روز از شیت "${sheetName}" با موفقیت بارگذاری و جایگزین شد.`
+          tr(
+            `تعداد ${formatNum(parsedRows.length)} روز از شیت "${sheetName}" با موفقیت بارگذاری و جایگزین شد.`,
+            `Loaded ${formatNum(parsedRows.length)} days from sheet "${sheetName}" successfully.`
+          )
         );
       }
     } catch (err) {
-      setImportFeedback(err instanceof Error ? err.message : 'خطا در خواندن فایل شیت Data');
+      setImportFeedback(
+        err instanceof Error
+          ? err.message
+          : tr('خطا در خواندن فایل شیت Data', 'Failed to parse Data sheet file.')
+      );
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -385,20 +399,27 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
       {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">آخرین روز ثبت‌شده (شیت Data)</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr('آخرین روز ثبت‌شده (شیت Data)', 'Latest Logged Day (Data Sheet)')}
+          </p>
           <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-            روز {formatNum(snapshot.activeDay)}
-            <span className="mr-2 text-xs font-medium text-slate-500">
+            {tr(`روز ${formatNum(snapshot.activeDay)}`, `Day ${formatNum(snapshot.activeDay)}`)}
+            <span className={`${isEn ? 'ml-2' : 'mr-2'} text-xs font-medium text-slate-500`}>
               {toPersianDigits(snapshot.activeDateJalali)}
             </span>
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            پیشرفت کل: {formatPct(snapshot.overhaulActualPct, 0)} واقعی · {formatPct(snapshot.overhaulPlanPct, 0)} برنامه
+            {tr(
+              `پیشرفت کل: ${formatPct(snapshot.overhaulActualPct, 0)} واقعی · ${formatPct(snapshot.overhaulPlanPct, 0)} برنامه`,
+              `Overall Progress: ${formatPct(snapshot.overhaulActualPct, 0)} Actual · ${formatPct(snapshot.overhaulPlanPct, 0)} Plan`
+            )}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">نفر-ساعت تجمعی واقعی / برنامه</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr('نفر-ساعت تجمعی واقعی / برنامه', 'Cumulative Actual / Plan Man-Hours')}
+          </p>
           <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">
             {formatNum(snapshot.overhaulActualHrs)}
             <span className="mx-1 text-slate-400 font-normal">/</span>
@@ -407,12 +428,17 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             </span>
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            کل برنامه {formatNum(snapshot.totalDays)} روزه: {formatNum(snapshot.totalBaselinePlanHrs)} نفر-ساعت
+            {tr(
+              `کل برنامه ${formatNum(snapshot.totalDays)} روزه: ${formatNum(snapshot.totalBaselinePlanHrs)} نفر-ساعت`,
+              `${formatNum(snapshot.totalDays)}-Day Baseline: ${formatNum(snapshot.totalBaselinePlanHrs)} man-hrs`
+            )}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">انحراف و شاخص زمانی (شیت Data)</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr('انحراف و شاخص زمانی (شیت Data)', 'Schedule Variance & SPI (Data Sheet)')}
+          </p>
           <p
             className={`mt-1 text-xl font-bold tabular-nums ${
               snapshot.variancePct < 0
@@ -421,20 +447,25 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             }`}
           >
             {formatSignedPct(snapshot.variancePct, 1)}
-            <span className="mr-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className={`${isEn ? 'ml-2' : 'mr-2'} text-xs font-semibold text-slate-600 dark:text-slate-300`}>
               SPI {formatNum(snapshot.spi, 2)}
             </span>
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            انحراف نفر-ساعت: {formatSignedHours(snapshot.varianceHrs)} ساعت
+            {tr('انحراف نفر-ساعت:', 'Man-Hour Variance:')} {formatSignedHours(snapshot.varianceHrs)} {tr('ساعت', 'hrs')}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">شرایط جوی روز گزارش</p>
-          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-50">{snapshot.weather}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr('شرایط جوی روز گزارش', 'Report Day Weather')}
+          </p>
+          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-50">
+            {translateWeatherText(snapshot.weather, lang)}
+          </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            دمای کمینه {snapshot.minTemp !== null ? formatNum(snapshot.minTemp) : '—'}°C · بیشینه{' '}
+            {tr('دمای کمینه', 'Min Temp')}{' '}
+            {snapshot.minTemp !== null ? formatNum(snapshot.minTemp) : '—'}°C · {tr('بیشینه', 'Max')}{' '}
             {snapshot.maxTemp !== null ? formatNum(snapshot.maxTemp) : '—'}°C
           </p>
         </div>
@@ -447,23 +478,29 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             <div className="flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                ثبت و ویرایش دستی کامل شیت Data (گزارش روزانه اکسل ۱۴۰۵)
+                {tr(
+                  'ثبت و ویرایش دستی کامل شیت Data (گزارش روزانه اکسل ۱۴۰۵)',
+                  'Full Manual Data Sheet Editor (Daily Overhaul Workbook)'
+                )}
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              ویرایش مستقیم تمام ۲۹ ستون نفر-ساعت و درصد پیشرفت برنامه‌ریزی‌شده و واقعی — تغییرات بلافاصله در نمودارهای دونات، رادار، S-Curve و خروجی PDF/اکسل اعمال می‌شود.
+              {tr(
+                'ویرایش مستقیم تمام ۲۹ ستون نفر-ساعت و درصد پیشرفت برنامه‌ریزی‌شده و واقعی — تغییرات بلافاصله در نمودارهای دونات، رادار، S-Curve و خروجی PDF/اکسل اعمال می‌شود.',
+                'Edit all 29 daily man-hour, progress %, and weather columns directly — changes propagate immediately to Donuts, Radar, S-Curve, and PDF/Excel exports.'
+              )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer ml-2">
+            <label className={`inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer ${isEn ? 'mr-2' : 'ml-2'}`}>
               <input
                 type="checkbox"
                 checked={autoSumOverhaul}
                 onChange={(e) => setAutoSumOverhaul(e.target.checked)}
                 className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              جمع خودکار کل اورهال از ۴ گرایش
+              {tr('جمع خودکار کل اورهال از ۴ گرایش', 'Auto-sum Total Overhaul from 4 Disciplines')}
             </label>
 
             <input
@@ -476,34 +513,34 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              ورود شیت Data (اکسل/CSV)
+              {tr('ورود شیت Data (اکسل/CSV)', 'Import Data Sheet (XLSX/CSV)')}
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              خروجی CSV
+              {tr('خروجی CSV', 'Export CSV')}
             </button>
             <button
               type="button"
               onClick={onResetToAttachedExcel}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              بازنشانی داده‌های فایل مرجع
+              {tr('بازنشانی داده‌های فایل مرجع', 'Reset to Reference Seed')}
             </button>
             <button
               type="button"
               onClick={handleAddDay}
-              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              افزودن روز جدید
+              {tr('افزودن روز جدید', 'Add New Day')}
             </button>
           </div>
         </div>
@@ -514,9 +551,9 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
             <button
               type="button"
               onClick={() => setImportFeedback(null)}
-              className="text-blue-600 dark:text-blue-300 font-semibold hover:underline"
+              className="text-blue-600 dark:text-blue-300 font-semibold hover:underline cursor-pointer"
             >
-              بستن
+              {tr('بستن', 'Dismiss')}
             </button>
           </div>
         )}
@@ -528,32 +565,38 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveView(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 activeView === tab.id
                   ? 'nav-accent-active'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
               }`}
             >
-              {tab.label}
+              {isEn ? tab.labelEn : tab.label}
             </button>
           ))}
         </div>
 
         {/* Editable Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-right border-collapse">
+          <table className={`w-full ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-semibold text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                <th className="sticky right-0 z-10 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                  روز / تاریخ
+                <th
+                  className={`sticky ${
+                    isEn ? 'left-0 border-r' : 'right-0 border-l'
+                  } z-10 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 border-slate-200 dark:border-slate-800 whitespace-nowrap`}
+                >
+                  {tr('روز / تاریخ', 'Day / Date')}
                 </th>
                 {showActualHrs && (
                   <>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-blue-700 dark:text-blue-300">کل واقعی (ساعت)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">مکانیک</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">برق</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">ابزاردقیق</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">نسوز</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-blue-700 dark:text-blue-300">
+                      {tr('کل واقعی (ساعت)', 'Total Actual (hrs)')}
+                    </th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('مکانیک', 'Mechanical')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('برق', 'Electrical')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('ابزاردقیق', 'Instrumentation')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('نسوز', 'Refractory')}</th>
                     <th className="px-2 py-2.5 text-center whitespace-nowrap">Core</th>
                     <th className="px-2 py-2.5 text-center whitespace-nowrap">MHU</th>
                     <th className="px-2 py-2.5 text-center whitespace-nowrap">Utility</th>
@@ -561,38 +604,42 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
                 )}
                 {showActualPct && (
                   <>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-emerald-700 dark:text-emerald-300">کل ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">برنامه ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">اصلاحی ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">مکانیک ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">برق ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">ابزاردقیق ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">نسوز ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Core ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">MHU ٪</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Utility ٪</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-emerald-700 dark:text-emerald-300">
+                      {tr('کل ٪', 'Total %')}
+                    </th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('برنامه ٪', 'Plan %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('اصلاحی ٪', 'Revised %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('مکانیک ٪', 'Mech %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('برق ٪', 'Elec %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('ابزاردقیق ٪', 'Inst %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('نسوز ٪', 'Refr %')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Core %</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">MHU %</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Utility %</th>
                   </>
                 )}
                 {showPlanHrs && (
                   <>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-indigo-700 dark:text-indigo-300">کل برنامه (ساعت)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">مکانیک (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">برق (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">ابزاردقیق (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">نسوز (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Core (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">MHU (برنامه)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">Utility (برنامه)</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap text-indigo-700 dark:text-indigo-300">
+                      {tr('کل برنامه (ساعت)', 'Total Plan (hrs)')}
+                    </th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('مکانیک (برنامه)', 'Mech (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('برق (برنامه)', 'Elec (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('ابزاردقیق (برنامه)', 'Inst (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('نسوز (برنامه)', 'Refr (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('Core (برنامه)', 'Core (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('MHU (برنامه)', 'MHU (Plan)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('Utility (برنامه)', 'Utility (Plan)')}</th>
                   </>
                 )}
                 {showWeather && (
                   <>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">کمینه (°C)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">بیشینه (°C)</th>
-                    <th className="px-2 py-2.5 text-center whitespace-nowrap">وضعیت جوی</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('کمینه (°C)', 'Min (°C)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('بیشینه (°C)', 'Max (°C)')}</th>
+                    <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('وضعیت جوی', 'Weather')}</th>
                   </>
                 )}
-                <th className="px-2 py-2.5 text-center whitespace-nowrap">حذف</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">{tr('حذف', 'Del')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
@@ -607,16 +654,20 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
                         : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
                     }`}
                   >
-                    <td className="sticky right-0 z-10 bg-white dark:bg-slate-900 px-3 py-2 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                    <td
+                      className={`sticky ${
+                        isEn ? 'left-0 border-r' : 'right-0 border-l'
+                      } z-10 bg-white dark:bg-slate-900 px-3 py-2 border-slate-200 dark:border-slate-800 whitespace-nowrap`}
+                    >
                       <div className="flex items-center gap-2">
-                        <span className="font-bold tabular-nums text-slate-800 dark:text-slate-100 w-10">
-                          روز {formatNum(row.day)}
+                        <span className="font-bold tabular-nums text-slate-800 dark:text-slate-100 w-12">
+                          {tr(`روز ${formatNum(row.day)}`, `Day ${formatNum(row.day)}`)}
                         </span>
                         <input
                           type="text"
                           value={row.dateJalali}
                           onChange={(e) => updateTextField(row.day, 'dateJalali', e.target.value)}
-                          aria-label={`تاریخ روز ${row.day}`}
+                          aria-label={tr(`تاریخ روز ${row.day}`, `Date for Day ${row.day}`)}
                           className="w-24 rounded-md border border-slate-200 dark:border-slate-700 bg-transparent px-1.5 py-0.5 text-xs tabular-nums text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
                         />
                       </div>
@@ -800,8 +851,9 @@ export const DataSheetEditor: React.FC<DataSheetEditorProps> = ({
                         type="button"
                         onClick={() => handleDeleteDay(row.day)}
                         disabled={rows.length <= 1}
-                        title="حذف سطر"
-                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 transition-colors"
+                        title={tr('حذف سطر', 'Delete Row')}
+                        aria-label={tr(`حذف سطر روز ${row.day}`, `Delete Day ${row.day}`)}
+                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-30 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

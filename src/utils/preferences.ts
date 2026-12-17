@@ -2,13 +2,15 @@ import type {
   AccentThemeId,
   FontFamilySetting,
   FontScaleSetting,
+  PlatformLanguage,
   UserPreferences,
 } from '../types/overhaul';
-import { setGlobalNumeralSystem } from './format';
+import { setGlobalLanguage, setGlobalNumeralSystem } from './format';
 
 export const USER_PREFS_STORAGE_KEY = 'nghsco_user_preferences_v2';
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  language: 'fa',
   themeMode: 'light',
   accent: 'cobalt',
   fontFamily: 'vazirmatn',
@@ -22,6 +24,7 @@ export const ACCENT_PALETTES: Record<
   AccentThemeId,
   {
     label: string;
+    labelEn: string;
     primary: string;
     hover: string;
     softBg: string;
@@ -31,6 +34,7 @@ export const ACCENT_PALETTES: Record<
 > = {
   cobalt: {
     label: 'آبی فولادی (Cobalt Steel)',
+    labelEn: 'Cobalt Steel',
     primary: '#1D4ED8',
     hover: '#1E40AF',
     softBg: 'rgba(29, 78, 216, 0.1)',
@@ -39,6 +43,7 @@ export const ACCENT_PALETTES: Record<
   },
   emerald: {
     label: 'سبز صنعتی (Emerald Plant)',
+    labelEn: 'Emerald Plant',
     primary: '#047857',
     hover: '#065F46',
     softBg: 'rgba(4, 120, 87, 0.1)',
@@ -47,6 +52,7 @@ export const ACCENT_PALETTES: Record<
   },
   amber: {
     label: 'کهربایی کوره (Amber Furnace)',
+    labelEn: 'Amber Furnace',
     primary: '#B45309',
     hover: '#92400E',
     softBg: 'rgba(180, 83, 9, 0.11)',
@@ -55,6 +61,7 @@ export const ACCENT_PALETTES: Record<
   },
   indigo: {
     label: 'نیلی اجرایی (Indigo Executive)',
+    labelEn: 'Indigo Executive',
     primary: '#4338CA',
     hover: '#3730A3',
     softBg: 'rgba(67, 56, 202, 0.1)',
@@ -63,6 +70,7 @@ export const ACCENT_PALETTES: Record<
   },
   slate: {
     label: 'گرافیتی مهندسی (Graphite Slate)',
+    labelEn: 'Graphite Slate',
     primary: '#334155',
     hover: '#1E293B',
     softBg: 'rgba(51, 65, 85, 0.1)',
@@ -92,6 +100,7 @@ export function loadUserPreferences(): UserPreferences {
     return {
       ...DEFAULT_USER_PREFERENCES,
       ...parsed,
+      language: parsed.language === 'en' ? 'en' : 'fa',
     };
   } catch {
     return DEFAULT_USER_PREFERENCES;
@@ -107,10 +116,19 @@ export function saveUserPreferences(prefs: UserPreferences): void {
 }
 
 export function applyUserPreferencesToDom(prefs: UserPreferences): void {
+  const lang: PlatformLanguage = prefs.language === 'en' ? 'en' : 'fa';
+  setGlobalLanguage(lang);
   setGlobalNumeralSystem(prefs.numeralSystem);
   if (typeof document === 'undefined') return;
 
   const root = document.documentElement;
+  root.lang = lang;
+  root.dir = lang === 'en' ? 'ltr' : 'rtl';
+  document.title =
+    lang === 'en'
+      ? 'NGHSCO PERED Overhaul Execution & Analytics Command Center'
+      : 'سامانه هوشمند پایش و کنترل پروژه اورهال | NGHSCO PERED';
+
   if (prefs.themeMode === 'dark') {
     root.classList.add('dark');
     root.classList.remove('high-contrast');
@@ -126,8 +144,14 @@ export function applyUserPreferencesToDom(prefs: UserPreferences): void {
   root.style.setProperty('--accent-primary', palette.primary);
   root.style.setProperty('--accent-hover', palette.hover);
   root.style.setProperty('--accent-soft', palette.softBg);
-  root.style.setProperty('--app-font-family', FONT_FAMILY_MAP[prefs.fontFamily]);
+  root.style.setProperty(
+    '--app-font-family',
+    lang === 'en' && prefs.fontFamily === 'vazirmatn'
+      ? "system-ui, -apple-system, 'Segoe UI', 'Vazirmatn', sans-serif"
+      : FONT_FAMILY_MAP[prefs.fontFamily]
+  );
   root.style.fontSize = FONT_SCALE_MAP[prefs.fontScale];
   root.dataset.density = prefs.tableDensity;
   root.dataset.accent = prefs.accent;
+  root.dataset.lang = lang;
 }

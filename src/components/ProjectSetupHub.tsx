@@ -20,6 +20,13 @@ import {
   importMasterRawInputWorkbook,
 } from '../utils/rawTemplateWorkbook';
 import { formatNumberFa, toPersianDigits } from '../utils/format';
+import {
+  translateDisciplineAny,
+  translateShiftName,
+  translateWeatherText,
+  useI18n,
+} from '../utils/i18n';
+import { BrandLogo } from './BrandLogo';
 
 interface ProjectSetupHubProps {
   state: OverhaulProjectState;
@@ -33,12 +40,42 @@ interface ProjectSetupHubProps {
 }
 
 const TEMPLATE_SHEETS_INFO = [
-  { name: '01_مشخصات_پروژه', desc: 'نام پروژه، واحد، تاریخ شروع، مدت کل، مدیر اورهال، برنامه‌ریزی و HSE' },
-  { name: '02_ناظران_و_تیم_اجرایی', desc: 'نام ناظران اجرایی، سمت، گرایش، ناحیه، شیفت کاری و تماس' },
-  { name: '03_پیمانکاران_و_نفرات', desc: 'لیست پیمانکاران و واحدهای سازمانی همراه با نفرات برنامه‌ای و واقعی' },
-  { name: '04_فعالیتهای_MSP_Baseline', desc: 'فعالیت‌های WBS، نفر-ساعت مبنا، شروع/پایان و مسیر بحرانی' },
-  { name: '05_شیت_Data_روزانه', desc: 'مقادیر روزانه شیت Data (اختیاری — در صورت خالی بودن خودکار ساخته می‌شود)' },
-  { name: '06_مراحل_هماهنگی_PERED', desc: 'گیت‌های تحویل بین‌واحدی، آمادگی MC، PTW و مسئول هر گیت' },
+  {
+    name: '01_مشخصات_پروژه',
+    nameEn: '01_Project_Profile',
+    desc: 'نام پروژه، واحد، تاریخ شروع، مدت کل، مدیر اورهال، برنامه‌ریزی و HSE',
+    descEn: 'Project name, plant unit, start date, duration, Overhaul/Planning/HSE leads',
+  },
+  {
+    name: '02_ناظران_و_تیم_اجرایی',
+    nameEn: '02_Supervisors_Roster',
+    desc: 'نام ناظران اجرایی، سمت، گرایش، ناحیه، شیفت کاری و تماس',
+    descEn: 'Site supervisors, role titles, disciplines, areas, work shifts & contacts',
+  },
+  {
+    name: '03_پیمانکاران_و_نفرات',
+    nameEn: '03_Contractors_Manpower',
+    desc: 'لیست پیمانکاران و واحدهای سازمانی همراه با نفرات برنامه‌ای و واقعی',
+    descEn: 'Contractors & internal units with planned and actual daily headcount',
+  },
+  {
+    name: '04_فعالیتهای_MSP_Baseline',
+    nameEn: '04_MSP_Baseline_Tasks',
+    desc: 'فعالیت‌های WBS، نفر-ساعت مبنا، شروع/پایان و مسیر بحرانی',
+    descEn: 'WBS tasks, baseline work hours, start/finish dates & critical path flags',
+  },
+  {
+    name: '05_شیت_Data_روزانه',
+    nameEn: '05_Daily_Data_Sheet',
+    desc: 'مقادیر روزانه شیت Data (اختیاری — در صورت خالی بودن خودکار ساخته می‌شود)',
+    descEn: 'Daily Data Sheet rows (optional — auto-generated if left blank)',
+  },
+  {
+    name: '06_مراحل_هماهنگی_PERED',
+    nameEn: '06_PERED_Coordination',
+    desc: 'گیت‌های تحویل بین‌واحدی، آمادگی MC، PTW و مسئول هر گیت',
+    descEn: 'Inter-unit MC handoff gates, PTW readiness & gate coordinators',
+  },
 ];
 
 export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
@@ -51,6 +88,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
   onOpenFreshBaselineModal,
   onNotify,
 }) => {
+  const { lang, isEn, tr } = useI18n();
   const templateUploadRef = useRef<HTMLInputElement>(null);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [importingTemplate, setImportingTemplate] = useState(false);
@@ -115,9 +153,14 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
     setDownloadingTemplate(true);
     try {
       const fn = await downloadMasterRawInputTemplate(state);
-      onNotify(`فایل خام استاندارد ۶ شیتی (${fn}) دانلود شد. پس از تکمیل سلول‌های آبی آن را بارگذاری کنید.`);
+      onNotify(
+        tr(
+          `فایل خام استاندارد ۶ شیتی (${fn}) دانلود شد. پس از تکمیل سلول‌های آبی آن را بارگذاری کنید.`,
+          `6-sheet Master Input Template (${fn}) downloaded. Fill blue cells and upload it back.`
+        )
+      );
     } catch {
-      onNotify('خطا در تولید فایل خام استاندارد.');
+      onNotify(tr('خطا در تولید فایل خام استاندارد.', 'Error generating master input template.'));
     } finally {
       setDownloadingTemplate(false);
     }
@@ -132,13 +175,16 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
       onApplyImportedWorkbook(result.nextState);
       const { summary } = result;
       onNotify(
-        `فایل خام «${file.name}» اعمال شد: ${formatNumberFa(summary.supervisorsCount)} ناظر، ${formatNumberFa(summary.contractorsCount)} پیمانکار، ${formatNumberFa(summary.tasksCount)} فعالیت Baseline.`
+        tr(
+          `فایل خام «${file.name}» اعمال شد: ${formatNumberFa(summary.supervisorsCount)} ناظر، ${formatNumberFa(summary.contractorsCount)} پیمانکار، ${formatNumberFa(summary.tasksCount)} فعالیت Baseline.`,
+          `Master workbook "${file.name}" applied: ${formatNumberFa(summary.supervisorsCount)} supervisors, ${formatNumberFa(summary.contractorsCount)} contractors, ${formatNumberFa(summary.tasksCount)} baseline tasks.`
+        )
       );
     } catch (err) {
       onNotify(
         err instanceof Error
-          ? `خطا در خواندن فایل خام: ${err.message}`
-          : 'فایل اکسل انتخاب‌شده ساختار استاندارد فایل خام را ندارد.'
+          ? tr(`خطا در خواندن فایل خام: ${err.message}`, `Error reading master workbook: ${err.message}`)
+          : tr('فایل اکسل انتخاب‌شده ساختار استاندارد فایل خام را ندارد.', 'Selected Excel file does not match the Master Template structure.')
       );
     } finally {
       setImportingTemplate(false);
@@ -156,7 +202,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
         Math.min(Number(metaDraft.totalDurationDays) || 18, Number(metaDraft.currentReportDay) || 1)
       ),
     });
-    onNotify('مشخصات کلان پروژه، اسامی مدیران و یادداشت مدیریتی با موفقیت ذخیره شد.');
+    onNotify(tr('مشخصات کلان پروژه، اسامی مدیران و یادداشت مدیریتی با موفقیت ذخیره شد.', 'Project metadata, leads, and executive brief saved successfully.'));
   };
 
   const handleAddSupervisor = (e: React.FormEvent) => {
@@ -166,7 +212,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
       ...newSup,
       id: `SUP-${Date.now()}`,
       fullName: newSup.fullName.trim(),
-      roleTitle: newSup.roleTitle.trim() || 'ناظر اجرایی',
+      roleTitle: newSup.roleTitle.trim() || tr('ناظر اجرایی', 'Site Supervisor'),
     };
     onUpdateSupervisors([...state.supervisors, item]);
     setNewSup({
@@ -179,7 +225,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
       phone: '',
       notes: '',
     });
-    onNotify(`ناظر جدید «${item.fullName}» به فهرست تیم اجرایی اضافه شد.`);
+    onNotify(tr(`ناظر جدید «${item.fullName}» به فهرست تیم اجرایی اضافه شد.`, `Supervisor "${item.fullName}" added to roster.`));
   };
 
   const handlePatchSupervisor = (id: string, patch: Partial<SupervisorProfile>) => {
@@ -190,7 +236,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
 
   const handleDeleteSupervisor = (id: string) => {
     onUpdateSupervisors(state.supervisors.filter((s) => s.id !== id));
-    onNotify('ردیف ناظر از لیست حذف شد.');
+    onNotify(tr('ردیف ناظر از لیست حذف شد.', 'Supervisor entry removed.'));
   };
 
   const handlePatchDailyRow = (day: number, patch: Partial<DailyProgressRecord>) => {
@@ -206,24 +252,30 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
         {/* Card A: MSP Baseline Fresh Start */}
         <section className="lg:col-span-5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between space-y-4">
           <div className="space-y-2.5">
-            <div className="flex items-center gap-2">
-              <Rocket className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                آپلود فایل MSP Baseline و شروع همه‌چیز از ابتدا
-              </h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Rocket className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {tr('آپلود فایل MSP Baseline و شروع همه‌چیز از ابتدا', 'Upload MSP Baseline & Start Fresh Project')}
+                </h2>
+              </div>
+              <BrandLogo framed imgClassName="h-7 w-auto object-contain" />
             </div>
             <p className="text-xs leading-6 text-slate-600 dark:text-slate-300">
-              فایل برنامه مبنای MS Project (<span className="font-mono">.xlsx / .csv / .xml</span>) را بارگذاری کنید تا کل ساختار پروژه، منحنی S مبنا، شیت Data برنامه‌ای و مراحل هماهنگی به‌صورت یکپارچه و تمیز از روز ۱ (یا با درصد پیشرفت فعلی فایل) بازسازی شود.
+              {tr(
+                'فایل برنامه مبنای MS Project (.xlsx / .csv / .xml) را بارگذاری کنید تا کل ساختار پروژه، منحنی S مبنا، شیت Data برنامه‌ای و مراحل هماهنگی به‌صورت یکپارچه و تمیز از روز ۱ (یا با درصد پیشرفت فعلی فایل) بازسازی شود.',
+                'Upload your MS Project baseline (.xlsx / .csv / .xml) to rebuild the WBS, Baseline S-Curve, Data Sheet plan, and coordination gates cleanly from Day 1 (or keep file progress).'
+              )}
             </p>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3 text-[11px] space-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
               <div>
-                <strong>فایل مبنای فعلی:</strong> {state.mspFileName}
+                <strong>{tr('فایل مبنای فعلی:', 'Current Baseline File:')}</strong> {state.mspFileName}
               </div>
               <div>
-                <strong>آخرین همگام‌سازی:</strong> {state.lastMspSyncAt}
+                <strong>{tr('آخرین همگام‌سازی:', 'Last Sync:')}</strong> {state.lastMspSyncAt}
               </div>
               <div>
-                <strong>تعداد بسته‌های کاری WBS:</strong> {formatNumberFa(state.tasks.length)} فعالیت
+                <strong>{tr('تعداد بسته‌های کاری WBS:', 'WBS Work Packages:')}</strong> {formatNumberFa(state.tasks.length)} {tr('فعالیت', 'tasks')}
               </div>
             </div>
           </div>
@@ -234,7 +286,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             <Upload className="w-4 h-4" />
-            آپلود MSP Baseline و شروع پروژه جدید از صفر
+            {tr('آپلود MSP Baseline و شروع پروژه جدید از صفر', 'Upload MSP Baseline & Re-initialize Project')}
           </button>
         </section>
 
@@ -245,11 +297,14 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                  فایل خام استاندارد ورود کلیه متغیرهای پروژه (Master Input Template)
+                  {tr('فایل خام استاندارد ورود کلیه متغیرهای پروژه (Master Input Template)', 'Standard 6-Sheet Master Input Template (.xlsx)')}
                 </h2>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                فایل اکسل ۶ شیتی زیر را دانلود کنید، متغیرهای خود (مشخصات، ناظران، پیمانکاران، نفرات و فعالیت‌های Baseline) را در سلول‌های آبی وارد کرده و مجدداً همین‌جا بارگذاری نمایید.
+                {tr(
+                  'فایل اکسل ۶ شیتی زیر را دانلود کنید، متغیرهای خود (مشخصات، ناظران، پیمانکاران، نفرات و فعالیت‌های Baseline) را در سلول‌های آبی وارد کرده و مجدداً همین‌جا بارگذاری نمایید.',
+                  'Download the 6-sheet Excel template below, enter project variables (profile, supervisors, contractors, headcount & Baseline tasks) into blue cells, and upload it back.'
+                )}
               </p>
             </div>
           </div>
@@ -261,9 +316,11 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5"
               >
                 <div className="font-bold text-blue-800 dark:text-blue-300 text-[11px] tracking-tight">
-                  {sh.name}
+                  {isEn ? sh.nameEn : sh.name}
                 </div>
-                <div className="text-slate-600 dark:text-slate-400 mt-1 leading-4">{sh.desc}</div>
+                <div className="text-slate-600 dark:text-slate-400 mt-1 leading-4">
+                  {isEn ? sh.descEn : sh.desc}
+                </div>
               </div>
             ))}
           </div>
@@ -284,7 +341,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 onChange={(e) => setZeroActualsOnTemplate(e.target.checked)}
                 className="rounded border-slate-300"
               />
-              <span>هنگام بارگذاری فایل خام، مقادیر واقعی را صفر کن (شروع از روز ۱)</span>
+              <span>{tr('هنگام بارگذاری فایل خام، مقادیر واقعی را صفر کن (شروع از روز ۱)', 'Zero out actuals upon upload (clean Day 1 start)')}</span>
             </label>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -299,7 +356,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
-                دانلود فایل خام استاندارد (.xlsx)
+                {tr('دانلود فایل خام استاندارد (.xlsx)', 'Download Master Template (.xlsx)')}
               </button>
               <button
                 type="button"
@@ -312,7 +369,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 ) : (
                   <Upload className="w-3.5 h-3.5" />
                 )}
-                بارگذاری و اعمال فایل تکمیل‌شده
+                {tr('بارگذاری و اعمال فایل تکمیل‌شده', 'Upload & Apply Completed Workbook')}
               </button>
             </div>
           </div>
@@ -325,10 +382,13 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                ویرایش دستی مشخصات کلان پروژه، ستاد مدیریت و یادداشت گزارش مدیرعامل
+                {tr('ویرایش دستی مشخصات کلان پروژه، ستاد مدیریت و یادداشت گزارش مدیرعامل', 'Edit Project Metadata, Leadership Roster & CEO Summary Note')}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                تمامی تغییرات بلافاصله در سربرگ داشبورد، گزارش PDF و فایل اکسل ۳ لایه اعمال می‌شوند
+                {tr(
+                  'تمامی تغییرات بلافاصله در سربرگ داشبورد، گزارش PDF و فایل اکسل ۳ لایه اعمال می‌شوند',
+                  'All updates immediately sync with the header, PDF reports, and 3-layer Excel workbook'
+                )}
               </p>
             </div>
             <button
@@ -336,14 +396,14 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
               className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              ذخیره مشخصات پروژه
+              {tr('ذخیره مشخصات پروژه', 'Save Project Profile')}
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="sm:col-span-2">
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                نام پروژه اورهال
+                {tr('نام پروژه اورهال', 'Overhaul Project Name')}
               </label>
               <input
                 type="text"
@@ -354,7 +414,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div className="sm:col-span-2">
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                واحد صنعتی / مجتمع
+                {tr('واحد صنعتی / مجتمع', 'Plant Unit / Complex')}
               </label>
               <input
                 type="text"
@@ -366,7 +426,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
 
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                شروع نمودارها / شروع زودتر (شمسی)
+                {tr('شروع نمودارها / شروع زودتر (شمسی)', 'Chart Start / Early Mobilization (Jalali)')}
               </label>
               <input
                 type="text"
@@ -380,7 +440,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                شروع رسمی برنامه مبنا (Baseline)
+                {tr('شروع رسمی برنامه مبنا (Baseline)', 'Official Baseline Start Date')}
               </label>
               <input
                 type="text"
@@ -392,7 +452,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                مدت کل برنامه (روز)
+                {tr('مدت کل برنامه (روز)', 'Total Duration (Days)')}
               </label>
               <input
                 type="number"
@@ -407,7 +467,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                روز جاری گزارش
+                {tr('روز جاری گزارش', 'Current Report Day')}
               </label>
               <input
                 type="number"
@@ -423,7 +483,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
 
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                مدیر تعمیرات اساسی (Overhaul Manager)
+                {tr('مدیر تعمیرات اساسی (Overhaul Manager)', 'Overhaul Manager')}
               </label>
               <input
                 type="text"
@@ -434,7 +494,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                رئیس برنامه‌ریزی و کنترل پروژه
+                {tr('رئیس برنامه‌ریزی و کنترل پروژه', 'Planning & Project Control Lead')}
               </label>
               <input
                 type="text"
@@ -445,7 +505,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             </div>
             <div className="sm:col-span-2">
               <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                رئیس ایمنی و HSE اورهال
+                {tr('رئیس ایمنی و HSE اورهال', 'Overhaul HSE Lead')}
               </label>
               <input
                 type="text"
@@ -458,7 +518,10 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
 
           <div className="text-xs">
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              یادداشت خلاصه مدیریتی (درج در صفحه اول گزارش PDF و شیت داشبورد اکسل)
+              {tr(
+                'یادداشت خلاصه مدیریتی (درج در صفحه اول گزارش PDF و شیت داشبورد اکسل)',
+                'Executive Summary Note (Included in PDF Front Page & Excel Dashboard Sheet)'
+              )}
             </label>
             <textarea
               rows={2}
@@ -473,7 +536,10 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
           {onApplyDualStartDates && (
             <div className="rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/20 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <span className="text-slate-700 dark:text-slate-300">
-                در صورت شروع زودتر اجرا نسبت به Baseline (مثلاً ۱۸ آذر پیش از ۲۰ آذر)، این دکمه روزهای پیش‌شروع را با برنامه مبنای ۰٪ به ابتدای تمام نمودارها و جدول اضافه می‌کند.
+                {tr(
+                  'در صورت شروع زودتر اجرا نسبت به Baseline (مثلاً ۱۸ آذر پیش از ۲۰ آذر)، این دکمه روزهای پیش‌شروع را با برنامه مبنای ۰٪ به ابتدای تمام نمودارها و جدول اضافه می‌کند.',
+                  'If mobilization starts earlier than the Baseline (e.g., Azar 18 prior to Azar 20), prepend zero-baseline pre-start days across all charts and tables.'
+                )}
               </span>
               <button
                 type="button"
@@ -482,7 +548,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                 }
                 className="px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                اعمال بازه پیش‌شروع بر نمودارها و جدول
+                {tr('اعمال بازه پیش‌شروع بر نمودارها و جدول', 'Apply Pre-Start Span to Charts & Tables')}
               </button>
             </div>
           )}
@@ -496,10 +562,16 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             <UserCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                مدیریت و ویرایش دستی ناظران اجرایی، مسئولین گرایش‌ها و تیم ستاد ({formatNumberFa(state.supervisors.length)} نفر)
+                {tr(
+                  `مدیریت و ویرایش دستی ناظران اجرایی، مسئولین گرایش‌ها و تیم ستاد (${formatNumberFa(state.supervisors.length)} نفر)`,
+                  `Executive Supervisors, Discipline Leads & HQ Roster (${formatNumberFa(state.supervisors.length)} personnel)`
+                )}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                تمام فیلدها به‌صورت مستقیم قابل ویرایش هستند و در شیت «ناظران_و_تیم_اجرایی» فایل اکسل نیز خروجی گرفته می‌شوند
+                {tr(
+                  'تمام فیلدها به‌صورت مستقیم قابل ویرایش هستند و در شیت «ناظران_و_تیم_اجرایی» فایل اکسل نیز خروجی گرفته می‌شوند',
+                  'All cells are inline-editable and automatically exported to the Supervisors Excel sheet'
+                )}
               </p>
             </div>
           </div>
@@ -512,7 +584,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
         >
           <input
             type="text"
-            placeholder="کد (OVR-09)"
+            placeholder={tr('کد (OVR-09)', 'Code (OVR-09)')}
             value={newSup.code}
             onChange={(e) => setNewSup((s) => ({ ...s, code: e.target.value }))}
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
@@ -520,14 +592,14 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
           <input
             type="text"
             required
-            placeholder="نام و نام خانوادگی *"
+            placeholder={tr('نام و نام خانوادگی *', 'Full Name *')}
             value={newSup.fullName}
             onChange={(e) => setNewSup((s) => ({ ...s, fullName: e.target.value }))}
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
           />
           <input
             type="text"
-            placeholder="سمت / حوزه نظارت"
+            placeholder={tr('سمت / حوزه نظارت', 'Role / Inspection Scope')}
             value={newSup.roleTitle}
             onChange={(e) => setNewSup((s) => ({ ...s, roleTitle: e.target.value }))}
             className="col-span-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
@@ -542,16 +614,16 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             }
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
           >
-            <option value="Mechanical">مکانیک</option>
-            <option value="Electrical">برق</option>
-            <option value="Instrumentation">ابزاردقیق</option>
-            <option value="Refractory">نسوز</option>
-            <option value="Operations">بهره‌برداری</option>
-            <option value="HSE">HSE</option>
-            <option value="Planning">برنامه‌ریزی</option>
-            <option value="Management">مدیریت</option>
-            <option value="Technical">فنی / بازرسی</option>
-            <option value="General Services">خدمات عمومی</option>
+            <option value="Mechanical">{translateDisciplineAny('Mechanical', lang)}</option>
+            <option value="Electrical">{translateDisciplineAny('Electrical', lang)}</option>
+            <option value="Instrumentation">{translateDisciplineAny('Instrumentation', lang)}</option>
+            <option value="Refractory">{translateDisciplineAny('Refractory', lang)}</option>
+            <option value="Operations">{translateDisciplineAny('Operations', lang)}</option>
+            <option value="HSE">{translateDisciplineAny('HSE', lang)}</option>
+            <option value="Planning">{translateDisciplineAny('Planning', lang)}</option>
+            <option value="Management">{translateDisciplineAny('Management', lang)}</option>
+            <option value="Technical">{translateDisciplineAny('Technical', lang)}</option>
+            <option value="General Services">{translateDisciplineAny('General Services', lang)}</option>
           </select>
           <select
             value={newSup.area}
@@ -567,7 +639,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
           </select>
           <input
             type="text"
-            placeholder="تماس / داخلی"
+            placeholder={tr('تماس / داخلی', 'Phone / Ext')}
             value={newSup.phone}
             onChange={(e) => setNewSup((s) => ({ ...s, phone: e.target.value }))}
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 tabular-nums"
@@ -577,24 +649,24 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
             className="btn-accent inline-flex items-center justify-center gap-1 rounded-md px-3 py-1.5 font-semibold cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            افزودن
+            {tr('افزودن', 'Add')}
           </button>
         </form>
 
         {/* Editable Supervisors Table */}
         <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-          <table className="w-full text-xs text-right border-collapse">
+          <table className={`w-full text-xs ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
             <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
               <tr>
-                <th className="py-2 px-2">کد</th>
-                <th className="py-2 px-2">نام ناظر</th>
-                <th className="py-2 px-2">سمت / حوزه مسئولیت</th>
-                <th className="py-2 px-2">گرایش</th>
-                <th className="py-2 px-2">ناحیه</th>
-                <th className="py-2 px-2">شیفت</th>
-                <th className="py-2 px-2">تماس</th>
-                <th className="py-2 px-2">توضیحات</th>
-                <th className="py-2 px-2 text-center">حذف</th>
+                <th className="py-2 px-2">{tr('کد', 'Code')}</th>
+                <th className="py-2 px-2">{tr('نام ناظر', 'Supervisor')}</th>
+                <th className="py-2 px-2">{tr('سمت / حوزه مسئولیت', 'Role / Responsibility')}</th>
+                <th className="py-2 px-2">{tr('گرایش', 'Discipline')}</th>
+                <th className="py-2 px-2">{tr('ناحیه', 'Area')}</th>
+                <th className="py-2 px-2">{tr('شیفت', 'Shift')}</th>
+                <th className="py-2 px-2">{tr('تماس', 'Contact')}</th>
+                <th className="py-2 px-2">{tr('توضیحات', 'Notes')}</th>
+                <th className="py-2 px-2 text-center">{tr('حذف', 'Delete')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -634,16 +706,16 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                       }
                       className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[11px]"
                     >
-                      <option value="Mechanical">Mechanical</option>
-                      <option value="Electrical">Electrical</option>
-                      <option value="Instrumentation">Instrumentation</option>
-                      <option value="Refractory">Refractory</option>
-                      <option value="Operations">Operations</option>
-                      <option value="HSE">HSE</option>
-                      <option value="Planning">Planning</option>
-                      <option value="Management">Management</option>
-                      <option value="Technical">Technical</option>
-                      <option value="General Services">General Services</option>
+                      <option value="Mechanical">{translateDisciplineAny('Mechanical', lang)}</option>
+                      <option value="Electrical">{translateDisciplineAny('Electrical', lang)}</option>
+                      <option value="Instrumentation">{translateDisciplineAny('Instrumentation', lang)}</option>
+                      <option value="Refractory">{translateDisciplineAny('Refractory', lang)}</option>
+                      <option value="Operations">{translateDisciplineAny('Operations', lang)}</option>
+                      <option value="HSE">{translateDisciplineAny('HSE', lang)}</option>
+                      <option value="Planning">{translateDisciplineAny('Planning', lang)}</option>
+                      <option value="Management">{translateDisciplineAny('Management', lang)}</option>
+                      <option value="Technical">{translateDisciplineAny('Technical', lang)}</option>
+                      <option value="General Services">{translateDisciplineAny('General Services', lang)}</option>
                     </select>
                   </td>
                   <td className="p-1.5">
@@ -672,13 +744,11 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                       }
                       className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[11px]"
                     >
-                      <option value="روزکار">روزکار</option>
-                      <option value="شیفت A">شیفت A</option>
-                      <option value="شیفت B">شیفت B</option>
-                      <option value="شیفت C">شیفت C</option>
-                      <option value="شیفت D">شیفت D</option>
-                      <option value="شب‌کار">شب‌کار</option>
-                      <option value="مقیم ۲۴ ساعته">مقیم ۲۴ ساعته</option>
+                      {['روزکار', 'شیفت A', 'شیفت B', 'شیفت C', 'شیفت D', 'شب‌کار', 'مقیم ۲۴ ساعته'].map((sh) => (
+                        <option key={sh} value={sh}>
+                          {translateShiftName(sh, lang)}
+                        </option>
+                      ))}
                     </select>
                   </td>
                   <td className="p-1.5">
@@ -701,7 +771,7 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteSupervisor(sup.id)}
-                      aria-label={`حذف ${sup.fullName}`}
+                      aria-label={tr(`حذف ${sup.fullName}`, `Delete ${sup.fullName}`)}
                       className="p-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -718,31 +788,34 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            ویرایشگر دستی تقویم روزانه پیشرفت و شرایط جوی
+            {tr('ویرایشگر دستی تقویم روزانه پیشرفت و شرایط جوی', 'Manual Daily Progress Calendar & Weather Editor')}
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            اصلاح مستقیم درصد مبنا/واقعی/اصلاحی روزانه، نفر-ساعت، وضعیت آب‌وهوا و سرعت باد
+            {tr(
+              'اصلاح مستقیم درصد مبنا/واقعی/اصلاحی روزانه، نفر-ساعت، وضعیت آب‌وهوا و سرعت باد',
+              'Edit daily baseline/actual/revised %, man-hours, weather status, and wind speed directly'
+            )}
           </p>
         </div>
         <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 max-h-[340px]">
           <table className="w-full text-xs text-center border-collapse tabular-nums">
             <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               <tr>
-                <th className="py-2 px-2">روز</th>
-                <th className="py-2 px-2">تاریخ</th>
-                <th className="py-2 px-2">مبنا (%)</th>
-                <th className="py-2 px-2">واقعی (%)</th>
-                <th className="py-2 px-2">ساعت برنامه</th>
-                <th className="py-2 px-2">ساعت واقعی</th>
-                <th className="py-2 px-2">وضعیت جوی</th>
-                <th className="py-2 px-2">باد (km/h)</th>
-                <th className="py-2 px-2">برنامه اصلاحی (%)</th>
+                <th className="py-2 px-2">{tr('روز', 'Day')}</th>
+                <th className="py-2 px-2">{tr('تاریخ', 'Date')}</th>
+                <th className="py-2 px-2">{tr('مبنا (%)', 'Baseline (%)')}</th>
+                <th className="py-2 px-2">{tr('واقعی (%)', 'Actual (%)')}</th>
+                <th className="py-2 px-2">{tr('ساعت برنامه', 'Plan Hrs')}</th>
+                <th className="py-2 px-2">{tr('ساعت واقعی', 'Actual Hrs')}</th>
+                <th className="py-2 px-2">{tr('وضعیت جوی', 'Weather')}</th>
+                <th className="py-2 px-2">{tr('باد (km/h)', 'Wind (km/h)')}</th>
+                <th className="py-2 px-2">{tr('برنامه اصلاحی (%)', 'Revised (%)')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {state.dailyProgress.map((d) => (
                 <tr key={d.day}>
-                  <td className="p-1.5 font-bold">روز {toPersianDigits(d.day)}</td>
+                  <td className="p-1.5 font-bold">{tr('روز', 'Day')} {toPersianDigits(d.day)}</td>
                   <td className="p-1.5">
                     <input
                       type="text"
@@ -802,11 +875,11 @@ export const ProjectSetupHub: React.FC<ProjectSetupHubProps> = ({
                   <td className="p-1.5">
                     <input
                       type="text"
-                      value={d.weatherCondition}
+                      value={isEn ? translateWeatherText(d.weatherCondition, lang) : d.weatherCondition}
                       onChange={(e) =>
                         handlePatchDailyRow(d.day, { weatherCondition: e.target.value })
                       }
-                      className="w-32 text-right rounded border border-slate-200 dark:border-slate-700 bg-transparent px-1.5 py-0.5"
+                      className={`w-32 ${isEn ? 'text-left' : 'text-right'} rounded border border-slate-200 dark:border-slate-700 bg-transparent px-1.5 py-0.5`}
                     />
                   </td>
                   <td className="p-1.5">

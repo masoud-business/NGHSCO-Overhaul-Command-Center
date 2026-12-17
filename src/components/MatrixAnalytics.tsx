@@ -28,9 +28,7 @@ import {
   type HeatmapCell,
 } from '../utils/analytics';
 import {
-  AREA_LABELS,
   AREA_LIST,
-  DISCIPLINE_LABELS,
   DISCIPLINE_LIST,
   formatNumberFa,
   formatPercentFa,
@@ -39,6 +37,7 @@ import {
   getSpiThreshold,
   toPersianDigits,
 } from '../utils/format';
+import { getAreaLabel, getDisciplineLabel, useI18n } from '../utils/i18n';
 
 interface MatrixAnalyticsProps {
   disciplines: DimensionMetric[];
@@ -61,9 +60,10 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
   chartAnimations = false,
   onSelectCellFilter,
 }) => {
+  const { lang, isEn, dir, tr } = useI18n();
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(dataSheetRows, filters.reportDay),
-    [dataSheetRows, filters.reportDay]
+    () => computeDataSheetSnapshot(dataSheetRows, filters.reportDay, lang),
+    [dataSheetRows, filters.reportDay, lang]
   );
   const axisColor = isDark ? '#94A3B8' : '#64748B';
   const gridColor = isDark ? '#1E293B' : '#E2E8F0';
@@ -71,17 +71,17 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
   const tooltipBorder = isDark ? '#334155' : '#CBD5E1';
 
   const discChartData = disciplines.map((d) => ({
-    name: DISCIPLINE_LABELS[d.key as Discipline] ?? d.key,
-    برنامه: d.plannedPct,
-    واقعی: d.actualPct,
-    انحراف: d.variancePct,
+    name: getDisciplineLabel(d.key as Discipline, lang),
+    plan: d.plannedPct,
+    actual: d.actualPct,
+    variance: d.variancePct,
   }));
 
   const areaChartData = areas.map((a) => ({
     name: a.key,
-    برنامه: a.plannedPct,
-    واقعی: a.actualPct,
-    انحراف: a.variancePct,
+    plan: a.plannedPct,
+    actual: a.actualPct,
+    variance: a.variancePct,
   }));
 
   const getHeatCellClasses = (variance: number) => {
@@ -98,10 +98,10 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
   };
 
   const getHeatStatusText = (variance: number) => {
-    if (variance >= 0) return 'جلوتر / مطابق برنامه';
-    if (variance >= -3) return 'انحراف جزئی';
-    if (variance >= -6) return 'نیازمند توجه';
-    return 'گلوگاه بحرانی';
+    if (variance >= 0) return tr('جلوتر / مطابق برنامه', 'On / Ahead of Plan');
+    if (variance >= -3) return tr('انحراف جزئی', 'Minor Slip');
+    if (variance >= -6) return tr('نیازمند توجه', 'Needs Attention');
+    return tr('گلوگاه بحرانی', 'Critical Bottleneck');
   };
 
   return (
@@ -111,10 +111,13 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
           <div className="mb-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              نمودار رادار ۷ محوره — توازن پیشرفت واقعی در برابر برنامه
+              {tr('نمودار رادار ۷ محوره — توازن پیشرفت واقعی در برابر برنامه', '7-Axis Radar — Actual vs Planned Progress Balance')}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              مقایسه هم‌زمان ۴ گرایش تخصصی و ۳ ناحیه کارخانه بر اساس شیت Data (روز {formatNumberFa(dsSnap.activeDay)})
+              {tr(
+                `مقایسه هم‌زمان ۴ گرایش تخصصی و ۳ ناحیه کارخانه بر اساس شیت Data (روز ${formatNumberFa(dsSnap.activeDay)})`,
+                `Simultaneous view across 4 disciplines & 3 plant areas from Data Sheet (Day ${formatNumberFa(dsSnap.activeDay)})`
+              )}
             </p>
           </div>
           <div className="h-[290px] w-full" dir="ltr">
@@ -134,8 +137,8 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                     borderColor: tooltipBorder,
                     borderRadius: '10px',
                     fontSize: '12px',
-                    direction: 'rtl',
-                    textAlign: 'right',
+                    direction: dir,
+                    textAlign: isEn ? 'left' : 'right',
                   }}
                   formatter={(v: unknown, name?: string | number) => [
                     formatPercentFa(Number(v), 1),
@@ -144,7 +147,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Radar
-                  name="برنامه (%)"
+                  name={tr('برنامه (%)', 'Plan (%)')}
                   dataKey="planPct"
                   stroke="#64748B"
                   fill="#94A3B8"
@@ -153,7 +156,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                   isAnimationActive={chartAnimations}
                 />
                 <Radar
-                  name="واقعی (%)"
+                  name={tr('واقعی (%)', 'Actual (%)')}
                   dataKey="actualPct"
                   stroke="#2563EB"
                   fill="#2563EB"
@@ -169,10 +172,13 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
           <div className="mb-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              نمودار واگرای انحراف نفر-ساعت (واقعی منهای برنامه)
+              {tr('نمودار واگرای انحراف نفر-ساعت (واقعی منهای برنامه)', 'Diverging Man-Hours Variance (Actual minus Plan)')}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              مقادیر مثبت (سبز): مازاد عملکرد · مقادیر منفی (قرمز): کسری نفر-ساعت تا روز {formatNumberFa(dsSnap.activeDay)}
+              {tr(
+                `مقادیر مثبت (سبز): مازاد عملکرد · مقادیر منفی (قرمز): کسری نفر-ساعت تا روز ${formatNumberFa(dsSnap.activeDay)}`,
+                `Positive (Green): Surplus hours · Negative (Red): Man-hour deficit through Day ${formatNumberFa(dsSnap.activeDay)}`
+              )}
             </p>
           </div>
           <div className="h-[290px] w-full" dir="ltr">
@@ -201,14 +207,14 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                     borderColor: tooltipBorder,
                     borderRadius: '10px',
                     fontSize: '12px',
-                    direction: 'rtl',
-                    textAlign: 'right',
+                    direction: dir,
+                    textAlign: isEn ? 'left' : 'right',
                   }}
                   formatter={(v: unknown) => {
                     const num = Number(v);
                     return [
-                      `${formatSignedHours(num)} نفر-ساعت`,
-                      'انحراف نفر-ساعت',
+                      `${formatSignedHours(num)} ${tr('نفر-ساعت', 'M-hrs')}`,
+                      tr('انحراف نفر-ساعت', 'Man-Hour Variance'),
                     ];
                   }}
                 />
@@ -231,10 +237,13 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              ماتریس حرارتی انحراف تقاطعی گرایش‌ها و نواحی کارخانه (Deviation Heatmap)
+              {tr('ماتریس حرارتی انحراف تقاطعی گرایش‌ها و نواحی کارخانه (Deviation Heatmap)', 'Cross-Sectional Deviation Heatmap (4 Disciplines × 3 Plant Areas)')}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              برای فیلتر کردن کل داشبورد روی هر تقاطع (مثلاً نسوز در ناحیه Core)، روی سلول مربوطه کلیک کنید
+              {tr(
+                'برای فیلتر کردن کل داشبورد روی هر تقاطع (مثلاً نسوز در ناحیه Core)، روی سلول مربوطه کلیک کنید',
+                'Click any matrix cell (e.g., Refractory in Core) to filter the entire dashboard to that intersection'
+              )}
             </p>
           </div>
           {(filters.discipline !== 'ALL' || filters.area !== 'ALL') && (
@@ -243,7 +252,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
               onClick={() => onSelectCellFilter('ALL', 'ALL')}
               className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              پاک‌سازی فیلتر تقاطعی
+              {tr('پاک‌سازی فیلتر تقاطعی', 'Clear Matrix Filter')}
             </button>
           )}
         </div>
@@ -252,15 +261,15 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
           <table className="w-full text-xs border-separate border-spacing-2">
             <thead>
               <tr>
-                <th className="p-2 text-right font-semibold text-slate-600 dark:text-slate-400 w-36">
-                  گرایش \ ناحیه
+                <th className={`p-2 ${isEn ? 'text-left' : 'text-right'} font-semibold text-slate-600 dark:text-slate-400 w-36`}>
+                  {tr('گرایش \\ ناحیه', 'Discipline \\ Area')}
                 </th>
                 {AREA_LIST.map((area) => (
                   <th
                     key={area}
                     className="p-2 text-center font-bold text-slate-800 dark:text-slate-200"
                   >
-                    {AREA_LABELS[area]}
+                    {getAreaLabel(area, lang)}
                   </th>
                 ))}
               </tr>
@@ -269,7 +278,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
               {DISCIPLINE_LIST.map((disc) => (
                 <tr key={disc}>
                   <td className="p-3 font-bold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/60 rounded-lg">
-                    {DISCIPLINE_LABELS[disc]}
+                    {getDisciplineLabel(disc, lang)}
                   </td>
                   {AREA_LIST.map((area) => {
                     const cell = heatmap.find((c) => c.discipline === disc && c.area === area);
@@ -284,8 +293,11 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                               ? onSelectCellFilter('ALL', 'ALL')
                               : onSelectCellFilter(disc, area)
                           }
-                          aria-label={`فیلتر ${DISCIPLINE_LABELS[disc]} در ناحیه ${area} با انحراف ${cell.variancePct} درصد`}
-                          className={`w-full text-right p-3.5 rounded-lg border transition-all cursor-pointer ${getHeatCellClasses(
+                          aria-label={tr(
+                            `فیلتر ${getDisciplineLabel(disc, lang)} در ناحیه ${area} با انحراف ${cell.variancePct} درصد`,
+                            `Filter ${getDisciplineLabel(disc, lang)} in ${area} (${cell.variancePct}% variance)`
+                          )}
+                          className={`w-full ${isEn ? 'text-left' : 'text-right'} p-3.5 rounded-lg border transition-all cursor-pointer ${getHeatCellClasses(
                             cell.variancePct
                           )} ${
                             isSelected
@@ -303,12 +315,12 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                           </div>
                           <div className="mt-2 flex items-center justify-between text-[11px] opacity-85 tabular-nums">
                             <span>
-                              واقعی {formatPercentFa(cell.actualPct, 1)} / برنامه {formatPercentFa(cell.plannedPct, 1)}
+                              {tr('واقعی', 'Actual')} {formatPercentFa(cell.actualPct, 1)} / {tr('برنامه', 'Plan')} {formatPercentFa(cell.plannedPct, 1)}
                             </span>
                             <span>SPI: {formatNumberFa(cell.spi, 2)}</span>
                           </div>
                           <div className="mt-1 text-[11px] opacity-75 tabular-nums">
-                            حجم کار: {formatNumberFa(cell.baselineHours)} نفر-ساعت ({toPersianDigits(cell.taskCount)} بسته کاری)
+                            {tr('حجم کار:', 'Scope:')} {formatNumberFa(cell.baselineHours)} {tr('نفر-ساعت', 'M-hrs')} ({toPersianDigits(cell.taskCount)} {tr('بسته کاری', 'tasks')})
                           </div>
                         </button>
                       </td>
@@ -327,10 +339,10 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
           <div className="mb-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              عملکرد گرایش‌های تخصصی (۴ گرایش)
+              {tr('عملکرد گرایش‌های تخصصی (۴ گرایش)', 'Discipline Performance (4 Trades)')}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              مقایسه پیشرفت برنامه‌ای در برابر واقعی و شاخص SPI
+              {tr('مقایسه پیشرفت برنامه‌ای در برابر واقعی و شاخص SPI', 'Planned vs Actual progress comparison and SPI')}
             </p>
           </div>
           <div className="h-60 w-full" dir="ltr">
@@ -349,7 +361,8 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                     borderColor: tooltipBorder,
                     borderRadius: '10px',
                     fontSize: '12px',
-                    direction: 'rtl',
+                    direction: dir,
+                    textAlign: isEn ? 'left' : 'right',
                   }}
                   formatter={(v: unknown, name?: string | number) => [
                     formatPercentFa(Number(v)),
@@ -357,31 +370,31 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                   ]}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
-                <Bar dataKey="واقعی" fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
+                <Bar dataKey="plan" name={tr('برنامه', 'Plan')} fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
+                <Bar dataKey="actual" name={tr('واقعی', 'Actual')} fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={chartAnimations} />
               </BarChart>
             </ResponsiveContainer>
           </div>
 
           <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-xs text-right border-collapse">
+            <table className={`w-full text-xs ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2 font-medium">گرایش</th>
-                  <th className="py-2 text-center font-medium">نفر-ساعت (وزن)</th>
-                  <th className="py-2 text-center font-medium">برنامه</th>
-                  <th className="py-2 text-center font-medium">واقعی</th>
-                  <th className="py-2 text-center font-medium">انحراف</th>
+                  <th className="py-2 font-medium">{tr('گرایش', 'Discipline')}</th>
+                  <th className="py-2 text-center font-medium">{tr('نفر-ساعت (وزن)', 'Man-Hours (Wt)')}</th>
+                  <th className="py-2 text-center font-medium">{tr('برنامه', 'Plan')}</th>
+                  <th className="py-2 text-center font-medium">{tr('واقعی', 'Actual')}</th>
+                  <th className="py-2 text-center font-medium">{tr('انحراف', 'Var')}</th>
                   <th className="py-2 text-center font-medium">SPI</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 tabular-nums">
                 {disciplines.map((d) => {
-                  const st = getSpiThreshold(d.spi);
+                  const st = getSpiThreshold(d.spi, lang);
                   return (
                     <tr key={d.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-2.5 font-semibold text-slate-900 dark:text-slate-100">
-                        {DISCIPLINE_LABELS[d.key as Discipline]}
+                        {getDisciplineLabel(d.key as Discipline, lang)}
                       </td>
                       <td className="py-2.5 text-center text-slate-600 dark:text-slate-300">
                         {formatNumberFa(d.baselineHours)} ({formatPercentFa(d.weightPct, 1)})
@@ -426,10 +439,10 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col">
           <div className="mb-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              عملکرد نواحی کارخانه (Core، MHU و Utility)
+              {tr('عملکرد نواحی کارخانه (Core، MHU و Utility)', 'Plant Areas Performance (Core, MHU & Utility)')}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              پایش تمرکز حجم کار و وضعیت انحراف در سه ناحیه اصلی واحد PERED
+              {tr('پایش تمرکز حجم کار و وضعیت انحراف در سه ناحیه اصلی واحد PERED', 'Workload concentration and variance across the 3 main PERED plant zones')}
             </p>
           </div>
           <div className="h-60 w-full" dir="ltr">
@@ -448,7 +461,8 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                     borderColor: tooltipBorder,
                     borderRadius: '10px',
                     fontSize: '12px',
-                    direction: 'rtl',
+                    direction: dir,
+                    textAlign: isEn ? 'left' : 'right',
                   }}
                   formatter={(v: unknown, name?: string | number) => [
                     formatPercentFa(Number(v)),
@@ -456,31 +470,31 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                   ]}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="برنامه" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
-                <Bar dataKey="واقعی" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
+                <Bar dataKey="plan" name={tr('برنامه', 'Plan')} fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
+                <Bar dataKey="actual" name={tr('واقعی', 'Actual')} fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={chartAnimations} />
               </BarChart>
             </ResponsiveContainer>
           </div>
 
           <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-xs text-right border-collapse">
+            <table className={`w-full text-xs ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2 font-medium">ناحیه کارخانه</th>
-                  <th className="py-2 text-center font-medium">نفر-ساعت (وزن)</th>
-                  <th className="py-2 text-center font-medium">برنامه</th>
-                  <th className="py-2 text-center font-medium">واقعی</th>
-                  <th className="py-2 text-center font-medium">انحراف</th>
+                  <th className="py-2 font-medium">{tr('ناحیه کارخانه', 'Plant Area')}</th>
+                  <th className="py-2 text-center font-medium">{tr('نفر-ساعت (وزن)', 'Man-Hours (Wt)')}</th>
+                  <th className="py-2 text-center font-medium">{tr('برنامه', 'Plan')}</th>
+                  <th className="py-2 text-center font-medium">{tr('واقعی', 'Actual')}</th>
+                  <th className="py-2 text-center font-medium">{tr('انحراف', 'Var')}</th>
                   <th className="py-2 text-center font-medium">SPI</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 tabular-nums">
                 {areas.map((a) => {
-                  const st = getSpiThreshold(a.spi);
+                  const st = getSpiThreshold(a.spi, lang);
                   return (
                     <tr key={a.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-2.5 font-semibold text-slate-900 dark:text-slate-100">
-                        {AREA_LABELS[a.key as PlantArea]}
+                        {getAreaLabel(a.key as PlantArea, lang)}
                       </td>
                       <td className="py-2.5 text-center text-slate-600 dark:text-slate-300">
                         {formatNumberFa(a.baselineHours)} ({formatPercentFa(a.weightPct, 1)})

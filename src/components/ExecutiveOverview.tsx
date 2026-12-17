@@ -36,8 +36,6 @@ import {
   type SCurvePoint,
 } from '../utils/analytics';
 import {
-  DISCIPLINE_LABELS,
-  STATUS_LABELS,
   formatNumberFa,
   formatPercentFa,
   formatShortJalaliTick,
@@ -47,6 +45,12 @@ import {
   getVarianceThreshold,
   toPersianDigits,
 } from '../utils/format';
+import {
+  getDisciplineLabel,
+  getStatusLabel,
+  translateWeatherText,
+  useI18n,
+} from '../utils/i18n';
 
 interface ExecutiveOverviewProps {
   state: OverhaulProjectState;
@@ -77,16 +81,17 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   onRefreshWeather,
   weatherLoading = false,
 }) => {
+  const { lang, isEn, dir, tr } = useI18n();
   const [chartUnit, setChartUnit] = useState<'pct' | 'hours'>('pct');
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(state.dataSheetRows, filters.reportDay),
-    [state.dataSheetRows, filters.reportDay]
+    () => computeDataSheetSnapshot(state.dataSheetRows, filters.reportDay, lang),
+    [state.dataSheetRows, filters.reportDay, lang]
   );
 
   const effectiveActualDay = Math.min(filters.reportDay, state.currentReportDay);
 
-  const spiState = getSpiThreshold(kpis.spi);
-  const varState = getVarianceThreshold(kpis.variancePct);
+  const spiState = getSpiThreshold(kpis.spi, lang);
+  const varState = getVarianceThreshold(kpis.variancePct, lang);
 
   const levelTextClass = (level: 'good' | 'warn' | 'critical') => {
     if (level === 'good') return 'text-emerald-700 dark:text-emerald-400';
@@ -134,12 +139,12 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
   return (
     <div className="space-y-6">
       {/* 6 Executive KPI Cards — Single-elevation, threshold-colored, tabular numerals */}
-      <section aria-label="شاخص‌های کلیدی عملکرد اورهال">
+      <section aria-label={tr('شاخص‌های کلیدی عملکرد اورهال', 'Overhaul Key Performance Indicators')}>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {/* KPI 1: Actual vs Plan % */}
           <div className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(varState.level)}`}>
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">پیشرفت واقعی کل در برابر برنامه مبنا</span>
+              <span className="font-medium">{tr('پیشرفت واقعی کل در برابر برنامه مبنا', 'Overall Actual vs Baseline Plan')}</span>
               <span className={`font-semibold ${levelTextClass(varState.level)}`}>{varState.label}</span>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
@@ -147,7 +152,8 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 {formatPercentFa(kpis.actualProgressPct)}
               </div>
               <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                برنامه: <span className="font-semibold text-slate-900 dark:text-white">{formatPercentFa(kpis.plannedProgressPct)}</span>
+                {tr('برنامه:', 'Plan:')}{' '}
+                <span className="font-semibold text-slate-900 dark:text-white">{formatPercentFa(kpis.plannedProgressPct)}</span>
               </div>
             </div>
             <div className="mt-3 h-2 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden relative">
@@ -157,31 +163,31 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               />
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-slate-900 dark:bg-white"
-                style={{ right: `${Math.min(100, kpis.plannedProgressPct)}%` }}
-                title={`برنامه مبنا: ${formatPercentFa(kpis.plannedProgressPct)}`}
+                style={{ [isEn ? 'left' : 'right']: `${Math.min(100, kpis.plannedProgressPct)}%` }}
+                title={`${tr('برنامه مبنا', 'Baseline Plan')}: ${formatPercentFa(kpis.plannedProgressPct)}`}
               />
             </div>
             <div className="mt-3 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                 <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                رشد روزانه: +{formatPercentFa(kpis.dailyProgressGainPct)}
+                {tr('رشد روزانه:', 'Daily Gain:')} +{formatPercentFa(kpis.dailyProgressGainPct)}
               </span>
-              <span>برنامه بازنگری‌شده: {formatPercentFa(kpis.revisedPlannedPct)}</span>
+              <span>{tr('برنامه بازنگری‌شده:', 'Revised Plan:')} {formatPercentFa(kpis.revisedPlannedPct)}</span>
             </div>
           </div>
 
           {/* KPI 2: Schedule Variance & SPI */}
           <div className={`rounded-xl border p-5 transition-colors ${levelSurfaceClass(spiState.level)}`}>
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">انحراف برنامه (SV) و شاخص SPI</span>
+              <span className="font-medium">{tr('انحراف برنامه (SV) و شاخص SPI', 'Schedule Variance (SV) & SPI')}</span>
               <span className={`font-semibold ${levelTextClass(spiState.level)}`}>{spiState.label}</span>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
               <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${levelTextClass(spiState.level)}`}>
                 {formatSignedPercentFa(kpis.variancePct)}
               </div>
-              <div className="text-left tabular-nums">
-                <span className="text-xs text-slate-500 dark:text-slate-400 block">شاخص SPI</span>
+              <div className={`${isEn ? 'text-right' : 'text-left'} tabular-nums`}>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">{tr('شاخص SPI', 'SPI Index')}</span>
                 <span className={`text-xl font-bold ${levelTextClass(spiState.level)}`}>
                   {formatNumberFa(kpis.spi, 2)}
                 </span>
@@ -194,9 +200,9 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 ) : (
                   <ArrowDownRight className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />
                 )}
-                تغییر نسبت به دیروز: {formatSignedPercentFa(varianceDelta)}
+                {tr('تغییر نسبت به دیروز:', 'vs Yesterday:')} {formatSignedPercentFa(varianceDelta)}
               </span>
-              <span>فعالیت دارای تاخیر: {formatNumberFa(kpis.delayedTaskCount)}</span>
+              <span>{tr('فعالیت دارای تاخیر:', 'Delayed Tasks:')} {formatNumberFa(kpis.delayedTaskCount)}</span>
             </div>
           </div>
 
@@ -207,32 +213,32 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             )}`}
           >
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">تراز اجرایی، حجم باقیمانده و بسته‌های کاری</span>
+              <span className="font-medium">{tr('تراز اجرایی، حجم باقیمانده و بسته‌های کاری', 'Work Packages & Remaining Backlog')}</span>
               <CalendarClock className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
               <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
                 {formatNumberFa(kpis.completedTaskCount)}{' '}
                 <span className="text-sm font-medium text-slate-500">
-                  از {formatNumberFa(kpis.totalTaskCount)} بسته
+                  {tr(`از ${formatNumberFa(kpis.totalTaskCount)} بسته`, `of ${formatNumberFa(kpis.totalTaskCount)} tasks`)}
                 </span>
               </div>
               <div className="text-sm font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                باقیمانده: {formatNumberFa(kpis.remainingHours)} ساعت
+                {tr('باقیمانده:', 'Remaining:')} {formatNumberFa(kpis.remainingHours)} {tr('ساعت', 'hrs')}
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-              <span>نیاز روزانه تا پایان: {formatNumberFa(kpis.requiredDailyBurnHours)} نفر-ساعت</span>
-              <span>مسیر بحرانی: {formatNumberFa(kpis.criticalTaskCount)} فعالیت</span>
+              <span>{tr('نیاز روزانه تا پایان:', 'Req. Daily Burn:')} {formatNumberFa(kpis.requiredDailyBurnHours)} {tr('نفر-ساعت', 'M-hrs')}</span>
+              <span>{tr('مسیر بحرانی:', 'Critical Path:')} {formatNumberFa(kpis.criticalTaskCount)} {tr('فعالیت', 'tasks')}</span>
             </div>
           </div>
 
           {/* KPI 4: Man-Hours (Actual vs Planned vs Remaining) */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">نفر-ساعت تجمعی واقعی در برابر مبنا</span>
+              <span className="font-medium">{tr('نفر-ساعت تجمعی واقعی در برابر مبنا', 'Cumulative Actual vs Baseline Man-Hours')}</span>
               <span className="text-slate-500 dark:text-slate-400 tabular-nums">
-                کل: {formatNumberFa(kpis.totalBaselineHours)} نفر-ساعت
+                {tr('کل:', 'Total:')} {formatNumberFa(kpis.totalBaselineHours)} {tr('نفر-ساعت', 'M-hrs')}
               </span>
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
@@ -240,13 +246,13 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 {formatNumberFa(kpis.totalActualHours)}
               </div>
               <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                باقیمانده: <span className="font-bold text-blue-700 dark:text-blue-400">{formatNumberFa(kpis.remainingHours)}</span>
+                {tr('باقیمانده:', 'Remaining:')} <span className="font-bold text-blue-700 dark:text-blue-400">{formatNumberFa(kpis.remainingHours)}</span>
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-              <span>میانگین مصرف روزانه: {formatNumberFa(kpis.burnRateHoursPerDay)} نفر-ساعت</span>
+              <span>{tr('میانگین مصرف روزانه:', 'Avg Daily Burn:')} {formatNumberFa(kpis.burnRateHoursPerDay)} {tr('نفر-ساعت', 'M-hrs')}</span>
               <span>
-                ویرایش دستی: {formatNumberFa(kpis.manualOverrideCount)} ردیف
+                {tr('ویرایش دستی:', 'Manual Edits:')} {formatNumberFa(kpis.manualOverrideCount)} {tr('ردیف', 'rows')}
               </span>
             </div>
           </div>
@@ -254,37 +260,40 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
           {/* KPI 5: Site Manpower Today vs Peak */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium">حاضرین سایت امروز و نسبت به اوج (Peak)</span>
+              <span className="font-medium">{tr('حاضرین سایت امروز و نسبت به اوج (Peak)', 'Site Manpower Today vs Peak')}</span>
               <Users className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
               <div className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
-                {formatNumberFa(kpis.manpowerTodayTotal)} <span className="text-sm font-medium text-slate-500">نفر</span>
+                {formatNumberFa(kpis.manpowerTodayTotal)} <span className="text-sm font-medium text-slate-500">{tr('نفر', 'pax')}</span>
               </div>
               <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
                 {kpis.manpowerPeakTotal > 0 ? (
                   <>
-                    نسبت به اوج ({formatNumberFa(kpis.manpowerPeakTotal)}):{' '}
+                    {tr(`نسبت به اوج (${formatNumberFa(kpis.manpowerPeakTotal)}):`, `vs Peak (${formatNumberFa(kpis.manpowerPeakTotal)}):`)}{' '}
                     <span className="font-bold text-slate-900 dark:text-white">{formatPercentFa(kpis.manpowerPeakRatioPct, 0)}</span>
                   </>
                 ) : (
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    در انتظار ثبت آمار {toPersianDigits(state.manpowerLogs[0]?.entries.length ?? 36)} گروه
+                    {tr(
+                      `در انتظار ثبت آمار ${toPersianDigits(state.manpowerLogs[0]?.entries.length ?? 36)} گروه`,
+                      `Awaiting attendance for ${formatNumberFa(state.manpowerLogs[0]?.entries.length ?? 36)} teams`
+                    )}
                   </span>
                 )}
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span>
-                پیمانکاری: <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayContractor)}</strong> · سازمانی:{' '}
+                {tr('پیمانکاری:', 'Contractors:')} <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayContractor)}</strong> · {tr('سازمانی:', 'Internal:')}{' '}
                 <strong className="text-slate-900 dark:text-slate-200">{formatNumberFa(kpis.manpowerTodayInternal)}</strong>
               </span>
               {kpis.manpowerTodayTotal === 0 && kpis.manpowerYesterdayTotal === 0 ? (
-                <span className="text-slate-500 dark:text-slate-400">آماده ثبت آمار روزانه</span>
+                <span className="text-slate-500 dark:text-slate-400">{tr('آماده ثبت آمار روزانه', 'Ready for daily log')}</span>
               ) : (
                 <span className={manpowerDelta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
                   {manpowerDelta >= 0 ? '+' : '−'}
-                  {formatNumberFa(Math.abs(manpowerDelta))} نسبت به دیروز
+                  {formatNumberFa(Math.abs(manpowerDelta))} {tr('نسبت به دیروز', 'vs yesterday')}
                 </span>
               )}
             </div>
@@ -293,7 +302,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
           {/* KPI 6: Site Weather & Inter-Unit MC Handoff Readiness */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium truncate">شرایط جوی نی‌ریز و آمادگی تحویل</span>
+              <span className="font-medium truncate">{tr('شرایط جوی نی‌ریز و آمادگی تحویل', 'Neyriz Weather & Handoffs')}</span>
               <div className="flex items-center gap-2 shrink-0">
                 {onNavigateCoordination && (
                   <button
@@ -301,7 +310,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     onClick={onNavigateCoordination}
                     className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    تحویل و هواشناسی
+                    {tr('تحویل و هواشناسی', 'Handoff & Weather')}
                   </button>
                 )}
                 <CloudSun className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
@@ -309,19 +318,19 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             </div>
             <div className="mt-3 flex items-baseline justify-between gap-3">
               <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
-                {toPersianDigits(kpis.tempMin)}° <span className="text-sm font-medium text-slate-500">تا</span>{' '}
+                {toPersianDigits(kpis.tempMin)}° <span className="text-sm font-medium text-slate-500">{tr('تا', 'to')}</span>{' '}
                 {toPersianDigits(kpis.tempMax)}°C
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                باد {formatNumberFa(kpis.windSpeedKmh)} km/h · {kpis.weatherCondition}
+                {tr('باد', 'Wind')} {formatNumberFa(kpis.windSpeedKmh)} km/h · {translateWeatherText(kpis.weatherCondition, lang)}
               </div>
             </div>
             <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-              گیت‌های تحویل MC:{' '}
+              {tr('گیت‌های تحویل MC:', 'MC Handoff Gates:')}{' '}
               {formatNumberFa(
                 state.coordinationStages.filter((s) => s.status === 'completed').length
               )}{' '}
-              از {formatNumberFa(state.coordinationStages.length)} گیت تکمیل‌شده (متوسط پیشرفت{' '}
+              {tr('از', 'of')} {formatNumberFa(state.coordinationStages.length)} {tr('گیت تکمیل‌شده (متوسط', 'completed (avg')}{' '}
               {formatPercentFa(
                 state.coordinationStages.length > 0
                   ? Math.round(
@@ -336,7 +345,12 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">پایش پیش‌بینی جوی تا پایان اورهال ({toPersianDigits(state.totalDurationDays)} روز)</span>
+                <span className="truncate">
+                  {tr(
+                    `پایش پیش‌بینی جوی تا پایان اورهال (${toPersianDigits(state.totalDurationDays)} روز)`,
+                    `${formatNumberFa(state.totalDurationDays)}-day site weather forecast`
+                  )}
+                </span>
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 {onRefreshWeather && (
@@ -344,11 +358,11 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     type="button"
                     disabled={weatherLoading}
                     onClick={onRefreshWeather}
-                    title="به‌روزرسانی آنلاین آب‌وهوا و پیش‌بینی تا پایان پروژه"
+                    title={tr('به‌روزرسانی آنلاین آب‌وهوا و پیش‌بینی تا پایان پروژه', 'Refresh live Neyriz forecast through project end')}
                     className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[10.5px] font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3 h-3 ${weatherLoading ? 'animate-spin' : ''}`} />
-                    به‌روزرسانی هوا
+                    {tr('به‌روزرسانی هوا', 'Update Weather')}
                   </button>
                 )}
               </div>
@@ -358,14 +372,21 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
       </section>
 
       {/* Live Excel Data Sheet Visuals: 4 Discipline Radial Donuts + Discipline & Area Man-Hours Pie Charts */}
-      <section aria-label="نمودارهای دونات و دایره‌ای شیت Data" className="space-y-4">
+      <section aria-label={tr('نمودارهای دونات و دایره‌ای شیت Data', 'Data Sheet Donut and Pie Charts')} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              نمای یکپارچه پیشرفت گرایش‌ها و سهم نفر-ساعت (همگام با شیت Data — روز {formatNumberFa(dsSnap.activeDay)})
+              {tr(
+                `نمای یکپارچه پیشرفت گرایش‌ها و سهم نفر-ساعت (همگام با شیت Data — روز ${formatNumberFa(dsSnap.activeDay)})`,
+                `Unified Discipline Progress & Man-Hour Share (Data Sheet Sync — Day ${formatNumberFa(dsSnap.activeDay)})`
+              )}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {toPersianDigits(dsSnap.activeDateJalali)} · کل واقعی {formatNumberFa(dsSnap.overhaulActualHrs)} نفر-ساعت ({formatPercentFa(dsSnap.overhaulActualPct, 0)}) در برابر برنامه {formatNumberFa(dsSnap.overhaulPlanHrs)} ({formatPercentFa(dsSnap.overhaulPlanPct, 0)}) · برنامه {formatNumberFa(state.totalDurationDays)} روزه: {formatNumberFa(dsSnap.totalBaselinePlanHrs)} ساعت
+              {toPersianDigits(dsSnap.activeDateJalali)} · {tr('کل واقعی', 'Total Actual')}{' '}
+              {formatNumberFa(dsSnap.overhaulActualHrs)} {tr('نفر-ساعت', 'M-hrs')} ({formatPercentFa(dsSnap.overhaulActualPct, 0)}){' '}
+              {tr('در برابر برنامه', 'vs Plan')} {formatNumberFa(dsSnap.overhaulPlanHrs)} ({formatPercentFa(dsSnap.overhaulPlanPct, 0)}) ·{' '}
+              {tr(`برنامه ${formatNumberFa(state.totalDurationDays)} روزه:`, `${formatNumberFa(state.totalDurationDays)}-Day Plan:`)}{' '}
+              {formatNumberFa(dsSnap.totalBaselinePlanHrs)} {tr('ساعت', 'hrs')}
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
@@ -376,7 +397,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                ثبت و ویرایش شیت Data
+                {tr('ثبت و ویرایش شیت Data', 'Edit Data Sheet')}
               </button>
             )}
             {onNavigateCoordination && (
@@ -386,7 +407,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                تحویل بین‌واحدی و آب‌وهوای سایت
+                {tr('تحویل بین‌واحدی و آب‌وهوای سایت', 'Handoff & Site Weather')}
               </button>
             )}
           </div>
@@ -437,13 +458,13 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 </svg>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                    گرایش {disc.label}
+                    {tr(`گرایش ${disc.label}`, disc.label)}
                   </div>
                   <div className="mt-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                    واقعی: <strong className="text-slate-900 dark:text-white">{formatNumberFa(disc.actualHrs)}</strong>
+                    {tr('واقعی:', 'Actual:')} <strong className="text-slate-900 dark:text-white">{formatNumberFa(disc.actualHrs)}</strong>
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    برنامه تا امروز: {formatNumberFa(disc.planHrs)} ساعت
+                    {tr('برنامه تا امروز:', 'Plan to Date:')} {formatNumberFa(disc.planHrs)} {tr('ساعت', 'hrs')}
                   </div>
                   <div
                     className={`mt-1 text-[11px] font-bold tabular-nums ${
@@ -452,9 +473,9 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                         : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
-                    {formatSignedHours(disc.varianceHrs)} ساعت{' '}
+                    {formatSignedHours(disc.varianceHrs)} {tr('ساعت', 'h')}{' '}
                     <span className="font-medium text-slate-500 dark:text-slate-400">
-                      (تحقق روز: {formatPercentFa(safeDivide(disc.actualHrs * 100, disc.planHrs, 100), 1)})
+                      ({tr('تحقق روز:', 'Attainment:')} {formatPercentFa(safeDivide(disc.actualHrs * 100, disc.planHrs, 100), 1)})
                     </span>
                   </div>
                 </div>
@@ -473,16 +494,19 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      سهم نفر-ساعت {hasDiscActuals ? 'واقعی' : 'برنامه مبنا'} به تفکیک ۴ گرایش (Donut)
+                      {tr(
+                        `سهم نفر-ساعت ${hasDiscActuals ? 'واقعی' : 'برنامه مبنا'} به تفکیک ۴ گرایش (Donut)`,
+                        `${hasDiscActuals ? 'Actual' : 'Baseline'} Man-Hours Share by 4 Disciplines (Donut)`
+                      )}
                     </h3>
                     {!hasDiscActuals && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                        در انتظار ثبت کارکرد روز ۱ — نمایش سهم وزنی بر اساس برنامه مبنا
+                        {tr('در انتظار ثبت کارکرد روز ۱ — نمایش سهم وزنی بر اساس برنامه مبنا', 'Awaiting Day 1 actuals — showing baseline weighting')}
                       </p>
                     )}
                   </div>
                   <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    مجموع: {formatNumberFa(hasDiscActuals ? dsSnap.overhaulActualHrs : dsSnap.totalBaselinePlanHrs)} ساعت
+                    {tr('مجموع:', 'Total:')} {formatNumberFa(hasDiscActuals ? dsSnap.overhaulActualHrs : dsSnap.totalBaselinePlanHrs)} {tr('ساعت', 'hrs')}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3">
@@ -510,11 +534,14 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                             borderColor: tooltipBorder,
                             borderRadius: '10px',
                             fontSize: '12px',
-                            direction: 'rtl',
-                            textAlign: 'right',
+                            direction: dir,
+                            textAlign: isEn ? 'left' : 'right',
                           }}
                           formatter={(v: unknown, name?: string | number) => [
-                            `${formatNumberFa(Number(v))} نفر-ساعت ${hasDiscActuals ? 'واقعی' : 'مبنا'}`,
+                            `${formatNumberFa(Number(v))} ${tr(
+                              `نفر-ساعت ${hasDiscActuals ? 'واقعی' : 'مبنا'}`,
+                              hasDiscActuals ? 'Actual M-hrs' : 'Baseline M-hrs'
+                            )}`,
                             String(name ?? ''),
                           ]}
                         />
@@ -533,7 +560,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                         </span>
                         <span className="tabular-nums font-bold text-slate-900 dark:text-white">
                           {formatPercentFa(hasDiscActuals ? slice.sharePct : slice.baselineSharePct, 1)}
-                          <span className="mr-1.5 text-[11px] font-normal text-slate-500">
+                          <span className="mx-1.5 text-[11px] font-normal text-slate-500">
                             ({formatNumberFa(hasDiscActuals ? slice.actualHrs : slice.baselineTotalHrs)})
                           </span>
                         </span>
@@ -547,11 +574,14 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      توزیع نفر-ساعت {hasAreaActuals ? 'واقعی' : 'برنامه مبنا'} در ۳ ناحیه کارخانه (Pie)
+                      {tr(
+                        `توزیع نفر-ساعت ${hasAreaActuals ? 'واقعی' : 'برنامه مبنا'} در ۳ ناحیه کارخانه (Pie)`,
+                        `${hasAreaActuals ? 'Actual' : 'Baseline'} Man-Hours across 3 Plant Areas (Pie)`
+                      )}
                     </h3>
                     {!hasAreaActuals && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                        در انتظار ثبت کارکرد روز ۱ — نمایش توزیع بر اساس برنامه مبنا
+                        {tr('در انتظار ثبت کارکرد روز ۱ — نمایش توزیع بر اساس برنامه مبنا', 'Awaiting Day 1 actuals — showing baseline split')}
                       </p>
                     )}
                   </div>
@@ -583,11 +613,14 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                             borderColor: tooltipBorder,
                             borderRadius: '10px',
                             fontSize: '12px',
-                            direction: 'rtl',
-                            textAlign: 'right',
+                            direction: dir,
+                            textAlign: isEn ? 'left' : 'right',
                           }}
                           formatter={(v: unknown, name?: string | number) => [
-                            `${formatNumberFa(Number(v))} نفر-ساعت ${hasAreaActuals ? 'واقعی' : 'مبنا'}`,
+                            `${formatNumberFa(Number(v))} ${tr(
+                              `نفر-ساعت ${hasAreaActuals ? 'واقعی' : 'مبنا'}`,
+                              hasAreaActuals ? 'Actual M-hrs' : 'Baseline M-hrs'
+                            )}`,
                             String(name ?? ''),
                           ]}
                         />
@@ -614,12 +647,12 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                               )}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums pr-4">
+                          <div className={`flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums ${isEn ? 'pl-4' : 'pr-4'}`}>
                             <span>
                               {formatNumberFa(hasAreaActuals ? area.actualHrs : area.baselineTotalHrs)}{' '}
-                              {hasAreaActuals ? 'نفر-ساعت واقعی' : 'نفر-ساعت مبنا'}
+                              {tr(hasAreaActuals ? 'نفر-ساعت واقعی' : 'نفر-ساعت مبنا', hasAreaActuals ? 'Actual M-hrs' : 'Baseline M-hrs')}
                             </span>
-                            <span>پیشرفت ناحیه: {formatPercentFa(area.actualPct, 0)}</span>
+                            <span>{tr('پیشرفت ناحیه:', 'Area Progress:')} {formatPercentFa(area.actualPct, 0)}</span>
                           </div>
                         </div>
                       );
@@ -637,16 +670,22 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              منحنی پیشرفت تجمعی (S-Curve) و نرخ اجرای روزانه (Burn Rate)
+              {tr(
+                'منحنی پیشرفت تجمعی (S-Curve) و نرخ اجرای روزانه (Burn Rate)',
+                'Cumulative Progress S-Curve & Daily Execution Burn Rate'
+              )}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              مقایسه برنامه مبنا، برنامه بازنگری‌شده، پیشرفت واقعی، خط پیش‌بینی اتمام و میله‌های سرعت اجرای روزانه
+              {tr(
+                'مقایسه برنامه مبنا، برنامه بازنگری‌شده، پیشرفت واقعی، خط پیش‌بینی اتمام و میله‌های سرعت اجرای روزانه',
+                'Comparing Baseline, Revised Plan, Actual Progress, Completion Forecast, and Daily Burn Bars'
+              )}
             </p>
           </div>
           <div
             className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 self-start"
             role="group"
-            aria-label="واحد نمایش نمودار منحنی S"
+            aria-label={tr('واحد نمایش نمودار منحنی S', 'S-Curve Chart Display Unit')}
           >
             <button
               type="button"
@@ -657,7 +696,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              درصد پیشرفت (٪)
+              {tr('درصد پیشرفت (٪)', 'Progress (%)')}
             </button>
             <button
               type="button"
@@ -668,7 +707,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              نفر-ساعت (Man-Hours)
+              {tr('نفر-ساعت (Man-Hours)', 'Man-Hours')}
             </button>
           </div>
         </div>
@@ -710,19 +749,22 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   borderColor: tooltipBorder,
                   borderRadius: '10px',
                   fontSize: '12px',
-                  direction: 'rtl',
-                  textAlign: 'right',
+                  direction: dir,
+                  textAlign: isEn ? 'left' : 'right',
                 }}
                 labelFormatter={(label) => {
                   const pt = sCurve.find((p) => p.day === Number(label));
-                  return `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(label ?? ''))})`;
+                  return tr(
+                    `تاریخ ${toPersianDigits(pt?.dateJalali ?? '')} (روز ${toPersianDigits(String(label ?? ''))})`,
+                    `Date ${pt?.dateJalali ?? ''} (Day ${String(label ?? '')})`
+                  );
                 }}
                 formatter={(value: unknown, name?: string | number) => {
                   const labelName = String(name ?? '');
                   if (value === null || value === undefined) return ['—', labelName];
                   const num = Number(value);
                   const formatted =
-                    chartUnit === 'pct' ? formatPercentFa(num, 1) : `${formatNumberFa(num)} نفر-ساعت`;
+                    chartUnit === 'pct' ? formatPercentFa(num, 1) : `${formatNumberFa(num)} ${tr('نفر-ساعت', 'M-hrs')}`;
                   return [formatted, labelName];
                 }}
               />
@@ -737,7 +779,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     stroke="#0284C7"
                     strokeDasharray="4 4"
                     label={{
-                      value: `تاریخ گزارش (${formatShortJalaliTick(cutoffDate, cutoffDay)})`,
+                      value: `${tr('تاریخ گزارش', 'Report Date')} (${formatShortJalaliTick(cutoffDate, cutoffDay)})`,
                       fill: '#0284C7',
                       fontSize: 11,
                       position: 'top',
@@ -749,7 +791,11 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               <Bar
                 yAxisId="daily"
                 dataKey={chartUnit === 'pct' ? 'dailyActualPct' : 'dailyActualHours'}
-                name={chartUnit === 'pct' ? 'پیشرفت روزانه واقعی (%)' : 'نفر-ساعت روزانه واقعی'}
+                name={
+                  chartUnit === 'pct'
+                    ? tr('پیشرفت روزانه واقعی (%)', 'Daily Actual Progress (%)')
+                    : tr('نفر-ساعت روزانه واقعی', 'Daily Actual Man-Hours')
+                }
                 fill={isDark ? '#1D4ED8' : '#93C5FD'}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={22}
@@ -759,7 +805,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 yAxisId="cum"
                 type="monotone"
                 dataKey={chartUnit === 'pct' ? 'baselinePct' : 'baselineHours'}
-                name="برنامه مبنا (Baseline)"
+                name={tr('برنامه مبنا (Baseline)', 'Baseline Plan')}
                 stroke="#475569"
                 strokeWidth={2}
                 dot={false}
@@ -769,7 +815,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 yAxisId="cum"
                 type="monotone"
                 dataKey={chartUnit === 'pct' ? 'revisedPct' : 'revisedHours'}
-                name="برنامه بازنگری‌شده (Revised)"
+                name={tr('برنامه بازنگری‌شده (Revised)', 'Revised Plan')}
                 stroke="#D97706"
                 strokeWidth={2}
                 strokeDasharray="5 3"
@@ -780,7 +826,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 yAxisId="cum"
                 type="monotone"
                 dataKey={chartUnit === 'pct' ? 'actualPct' : 'actualHours'}
-                name="پیشرفت واقعی (Actual)"
+                name={tr('پیشرفت واقعی (Actual)', 'Actual Progress')}
                 stroke="#059669"
                 strokeWidth={3}
                 dot={{ r: 3.5, fill: '#059669' }}
@@ -791,7 +837,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 yAxisId="cum"
                 type="monotone"
                 dataKey={chartUnit === 'pct' ? 'forecastPct' : 'forecastHours'}
-                name="پیش‌بینی اتمام (Forecast)"
+                name={tr('پیش‌بینی اتمام (Forecast)', 'Completion Forecast')}
                 stroke="#DC2626"
                 strokeWidth={2.5}
                 strokeDasharray="6 4"
@@ -810,10 +856,10 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                گلوگاه‌های بحرانی و فعالیت‌های دارای بیشترین انحراف
+                {tr('گلوگاه‌های بحرانی و فعالیت‌های دارای بیشترین انحراف', 'Critical Bottlenecks & Top Delayed Activities')}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                مرتب‌شده بر اساس بیشترین انحراف منفی نسبت به برنامه مبنا
+                {tr('مرتب‌شده بر اساس بیشترین انحراف منفی نسبت به برنامه مبنا', 'Sorted by worst negative schedule variance vs baseline')}
               </p>
             </div>
             <button
@@ -821,32 +867,32 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               onClick={onNavigateCritical}
               className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              مشاهده و ویرایش همه فعالیت‌ها
+              {tr('مشاهده و ویرایش همه فعالیت‌ها', 'View & Edit All Activities')}
             </button>
           </div>
           <div className="overflow-x-auto flex-1">
-            <table className="w-full text-xs text-right border-collapse">
+            <table className={`w-full text-xs ${isEn ? 'text-left' : 'text-right'} border-collapse`}>
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-3 font-medium">فعالیت و کد WBS</th>
-                  <th className="py-2.5 px-2 font-medium text-center">برنامه</th>
-                  <th className="py-2.5 px-2 font-medium text-center">واقعی</th>
-                  <th className="py-2.5 px-2 font-medium text-center">انحراف</th>
-                  <th className="py-2.5 pr-2 font-medium text-center">وضعیت</th>
+                  <th className={`py-2.5 ${isEn ? 'pr-3' : 'pl-3'} font-medium`}>{tr('فعالیت و کد WBS', 'Activity & WBS')}</th>
+                  <th className="py-2.5 px-2 font-medium text-center">{tr('برنامه', 'Plan')}</th>
+                  <th className="py-2.5 px-2 font-medium text-center">{tr('واقعی', 'Actual')}</th>
+                  <th className="py-2.5 px-2 font-medium text-center">{tr('انحراف', 'Variance')}</th>
+                  <th className={`py-2.5 ${isEn ? 'pl-2' : 'pr-2'} font-medium text-center`}>{tr('وضعیت', 'Status')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {topDelayedTasks.map(({ task: t, plannedAtDay, actualAtDay, variance }) => {
                   return (
                     <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 pl-3">
+                      <td className={`py-3 ${isEn ? 'pr-3' : 'pl-3'}`}>
                         <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                           {t.taskName}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                          {toPersianDigits(t.wbs)} · {DISCIPLINE_LABELS[t.discipline]} · {t.area}
-                          {t.critical ? ' · مسیر بحرانی' : ''}
-                          {t.isManualOverride ? ' · ویرایش دستی' : ''}
+                          {toPersianDigits(t.wbs)} · {getDisciplineLabel(t.discipline, lang)} · {t.area}
+                          {t.critical ? tr(' · مسیر بحرانی', ' · Critical Path') : ''}
+                          {t.isManualOverride ? tr(' · ویرایش دستی', ' · Manual Edit') : ''}
                         </div>
                       </td>
                       <td className="py-3 px-2 text-center tabular-nums text-slate-600 dark:text-slate-300">
@@ -866,7 +912,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                       >
                         {formatSignedPercentFa(variance, 1)}
                       </td>
-                      <td className="py-3 pr-2 text-center whitespace-nowrap">
+                      <td className={`py-3 ${isEn ? 'pl-2' : 'pr-2'} text-center whitespace-nowrap`}>
                         <span
                           className={`text-xs font-medium ${
                             t.status === 'delayed' || t.status === 'halted'
@@ -876,7 +922,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                               : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {STATUS_LABELS[t.status]}
+                          {getStatusLabel(t.status, lang)}
                         </span>
                       </td>
                     </tr>
@@ -891,7 +937,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                خلاصه مدیریتی روز گزارش
+                {tr('خلاصه مدیریتی روز گزارش', 'Executive Daily Summary')}
               </h3>
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             </div>
@@ -902,7 +948,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
             <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3">
-              دستاوردهای فنی اخیر ثبت‌شده (آیتم‌های مهم)
+              {tr('دستاوردهای فنی اخیر ثبت‌شده (آیتم‌های مهم)', 'Recent Technical Milestones & Key Achievements')}
             </h4>
             <ul className="space-y-2.5">
               {state.achievements.slice(0, 3).map((ach) => (
@@ -911,7 +957,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-slate-100">{ach.title}</div>
                     <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      روز {toPersianDigits(ach.day)} · {ach.area} / {DISCIPLINE_LABELS[ach.discipline]} — {ach.impactNote}
+                      {tr('روز', 'Day')} {toPersianDigits(ach.day)} · {ach.area} / {getDisciplineLabel(ach.discipline, lang)} — {ach.impactNote}
                     </div>
                   </div>
                 </li>

@@ -53,12 +53,14 @@ import { applyDualStartDatesToState } from './utils/baselineBuilder';
 import { generateThreeLayerExcelDashboard } from './utils/excelExport';
 import {
   AREA_LIST,
-  DISCIPLINE_LABELS,
   DISCIPLINE_LIST,
   formatNumberFa,
+  getDisciplineLabel,
+  setGlobalLanguage,
   setGlobalNumeralSystem,
   toPersianDigits,
 } from './utils/format';
+import { I18nProvider, translateAreaAny, useI18n } from './utils/i18n';
 import {
   applyUserPreferencesToDom,
   loadUserPreferences,
@@ -96,44 +98,163 @@ import {
 interface NavItemDef {
   id: NavTab;
   group: 'analytics' | 'operations' | 'exports';
-  label: string;
-  shortDesc: string;
+  labelFa: string;
+  labelEn: string;
+  shortDescFa: string;
+  shortDescEn: string;
   icon: React.FC<{ className?: string }>;
 }
 
-const NAV_GROUPS: Array<{ id: NavItemDef['group']; title: string }> = [
-  { id: 'analytics', title: 'پایش و تحلیل مدیریتی' },
-  { id: 'operations', title: 'پایه‌گذاری و ویرایش داده‌ها' },
-  { id: 'exports', title: 'هوش مصنوعی و خروجی‌ها' },
+const NAV_GROUPS: Array<{ id: NavItemDef['group']; titleFa: string; titleEn: string }> = [
+  { id: 'analytics', titleFa: 'پایش و تحلیل مدیریتی', titleEn: 'Executive Monitoring & BI' },
+  { id: 'operations', titleFa: 'پایه‌گذاری و ویرایش داده‌ها', titleEn: 'Setup & Live Data' },
+  { id: 'exports', titleFa: 'هوش مصنوعی و خروجی‌ها', titleEn: 'AI Insights & Exports' },
 ];
 
 const NAV_ITEMS: NavItemDef[] = [
-  { id: 'executive', group: 'analytics', label: 'اتاق فرمان مدیریتی', shortDesc: 'KPIها، دونات و S-Curve', icon: LayoutDashboard },
-  { id: 'custom_report', group: 'analytics', label: 'گزارش روزانه سفارشی (PDF)', shortDesc: 'قالب استاندارد قابل ویرایش', icon: FileText },
-  { id: 'charts', group: 'analytics', label: 'گالری چارت‌ها و تحلیل بصری', shortDesc: '۸ نمودار زنده مدیریتی', icon: PieChartIcon },
-  { id: 'matrix', group: 'analytics', label: 'ماتریس گرایش و ناحیه', shortDesc: 'رادار، واگرایی و Heatmap', icon: BarChart3 },
-  { id: 'coordination', group: 'analytics', label: 'تحویل بین‌واحدی و آب‌وهوای سایت', shortDesc: 'هواشناسی نی‌ریز و گیت‌های MC', icon: Workflow },
-  { id: 'setup', group: 'operations', label: 'پایه‌گذاری، ناظران و فایل خام', shortDesc: 'MSP Baseline و متغیرها', icon: FolderCog },
-  { id: 'datasheet', group: 'operations', label: 'ثبت و ویرایش شیت Data', shortDesc: '۲۹ ستون اکسل روزانه', icon: Table2 },
-  { id: 'critical', group: 'operations', label: 'مسیر بحرانی و MSP', shortDesc: 'ویرایش دستی فعالیت‌ها', icon: GitBranch },
-  { id: 'manpower', group: 'operations', label: 'نیروی انسانی و پیمانکاران', shortDesc: 'حضور و بهره‌وری', icon: Users },
-  { id: 'pareto', group: 'operations', label: 'پارتو مشکلات و مصوبات', shortDesc: 'تاخیرات و مدیرعامل', icon: AlertOctagon },
-  { id: 'ai', group: 'exports', label: 'مرکز تحلیل هوش مصنوعی', shortDesc: 'چندمدله + تحلیل آفلاین', icon: Cpu },
-  { id: 'studio', group: 'exports', label: 'استودیو PDF و اکسل نموداردار', shortDesc: 'دانلود PDF و اکسل ۳ لایه', icon: Printer },
+  {
+    id: 'executive',
+    group: 'analytics',
+    labelFa: 'اتاق فرمان مدیریتی',
+    labelEn: 'Executive Command',
+    shortDescFa: 'KPIها، دونات و S-Curve',
+    shortDescEn: 'KPIs, Donuts & S-Curve',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'custom_report',
+    group: 'analytics',
+    labelFa: 'گزارش روزانه سفارشی (PDF)',
+    labelEn: 'Custom Daily Report',
+    shortDescFa: 'قالب استاندارد قابل ویرایش',
+    shortDescEn: 'Editable A4 PDF Layout',
+    icon: FileText,
+  },
+  {
+    id: 'charts',
+    group: 'analytics',
+    labelFa: 'گالری چارت‌ها و تحلیل بصری',
+    labelEn: 'Charts & BI Gallery',
+    shortDescFa: '۱۰ نمودار زنده + منابع MSP',
+    shortDescEn: '10 Live Charts + Resources',
+    icon: PieChartIcon,
+  },
+  {
+    id: 'matrix',
+    group: 'analytics',
+    labelFa: 'ماتریس گرایش و ناحیه',
+    labelEn: 'Discipline & Area Matrix',
+    shortDescFa: 'رادار، واگرایی و Heatmap',
+    shortDescEn: 'Radar, Divergence & Heatmap',
+    icon: BarChart3,
+  },
+  {
+    id: 'coordination',
+    group: 'analytics',
+    labelFa: 'تحویل بین‌واحدی و آب‌وهوای سایت',
+    labelEn: 'Handoffs & Site Weather',
+    shortDescFa: 'هواشناسی نی‌ریز و گیت‌های MC',
+    shortDescEn: 'Neyriz Weather & MC Gates',
+    icon: Workflow,
+  },
+  {
+    id: 'setup',
+    group: 'operations',
+    labelFa: 'پایه‌گذاری، ناظران و فایل خام',
+    labelEn: 'Setup, Supervisors & Raw',
+    shortDescFa: 'MSP Baseline و متغیرها',
+    shortDescEn: 'MSP Baseline & Variables',
+    icon: FolderCog,
+  },
+  {
+    id: 'datasheet',
+    group: 'operations',
+    labelFa: 'ثبت و ویرایش شیت Data',
+    labelEn: 'Data Sheet Editor',
+    shortDescFa: '۲۹ ستون اکسل روزانه',
+    shortDescEn: '29 Daily Tracking Columns',
+    icon: Table2,
+  },
+  {
+    id: 'critical',
+    group: 'operations',
+    labelFa: 'مسیر بحرانی و MSP',
+    labelEn: 'Critical Path & MSP',
+    shortDescFa: 'ویرایش دستی فعالیت‌ها',
+    shortDescEn: 'Task Table & Overrides',
+    icon: GitBranch,
+  },
+  {
+    id: 'manpower',
+    group: 'operations',
+    labelFa: 'نیروی انسانی و پیمانکاران',
+    labelEn: 'Manpower & Contractors',
+    shortDescFa: 'حضور و بهره‌وری',
+    shortDescEn: 'Attendance & Productivity',
+    icon: Users,
+  },
+  {
+    id: 'pareto',
+    group: 'operations',
+    labelFa: 'پارتو مشکلات و مصوبات',
+    labelEn: 'Pareto & Directives',
+    shortDescFa: 'تاخیرات و مدیرعامل',
+    shortDescEn: 'Delays & CEO Actions',
+    icon: AlertOctagon,
+  },
+  {
+    id: 'ai',
+    group: 'exports',
+    labelFa: 'مرکز تحلیل هوش مصنوعی',
+    labelEn: 'AI Analysis Hub',
+    shortDescFa: 'چندمدله + تحلیل آفلاین',
+    shortDescEn: 'Multi-Model + Offline Audit',
+    icon: Cpu,
+  },
+  {
+    id: 'studio',
+    group: 'exports',
+    labelFa: 'استودیو PDF و اکسل نموداردار',
+    labelEn: 'PDF & Excel Studio',
+    shortDescFa: 'دانلود PDF و اکسل ۳ لایه',
+    shortDescEn: 'A4 PDF & 3-Layer Workbook',
+    icon: Printer,
+  },
 ];
 
 export default function App() {
+  const [preferences, setPreferences] = useState<UserPreferences>(() => {
+    const prefs = loadUserPreferences();
+    setGlobalLanguage(prefs.language ?? 'fa');
+    setGlobalNumeralSystem(prefs.numeralSystem);
+    return prefs;
+  });
+
+  useEffect(() => {
+    setGlobalLanguage(preferences.language ?? 'fa');
+    setGlobalNumeralSystem(preferences.numeralSystem);
+    applyUserPreferencesToDom(preferences);
+    saveUserPreferences(preferences);
+  }, [preferences]);
+
+  return (
+    <I18nProvider language={preferences.language ?? 'fa'}>
+      <AppShell preferences={preferences} setPreferences={setPreferences} />
+    </I18nProvider>
+  );
+}
+
+const AppShell: React.FC<{
+  preferences: UserPreferences;
+  setPreferences: React.Dispatch<React.SetStateAction<UserPreferences>>;
+}> = ({ preferences, setPreferences }) => {
+  const { lang, isEn, dir, tr } = useI18n();
   const [projectState, setProjectState] = useState<OverhaulProjectState>(() => loadProjectState());
   const [activeTab, setActiveTab] = useState<NavTab>('executive');
   const [filters, setFilters] = useState<GlobalFilters>({
     reportDay: projectState.currentReportDay,
     discipline: 'ALL',
     area: 'ALL',
-  });
-  const [preferences, setPreferences] = useState<UserPreferences>(() => {
-    const prefs = loadUserPreferences();
-    setGlobalNumeralSystem(prefs.numeralSystem);
-    return prefs;
   });
   const [isMspModalOpen, setIsMspModalOpen] = useState(false);
   const [mspModalMode, setMspModalMode] = useState<MspWizardMode>('daily_sync');
@@ -146,12 +267,6 @@ export default function App() {
   const [weatherMeta, setWeatherMeta] = useState<NeyrizWeatherPayload | null>(null);
 
   const isDark = preferences.themeMode === 'dark';
-
-  useEffect(() => {
-    setGlobalNumeralSystem(preferences.numeralSystem);
-    applyUserPreferencesToDom(preferences);
-    saveUserPreferences(preferences);
-  }, [preferences]);
 
   useEffect(() => {
     saveProjectState(projectState);
@@ -232,7 +347,12 @@ export default function App() {
       ...prev,
       dataSheetRows: ATTACHED_EXCEL_DATA_SHEET.map((r) => ({ ...r })),
     }));
-    showNotice('شیت Data به مقادیر اصلی فایل پیوست (Overhaul_1405_09_21.xml) بازنشانی شد.');
+    showNotice(
+      tr(
+        'شیت Data به مقادیر اصلی فایل پیوست (Overhaul_1405_09_21.xml) بازنشانی شد.',
+        'Data Sheet restored to baseline values from Overhaul_1405_09_21.xml.'
+      )
+    );
   };
 
   const handleUpdateCoordinationStages = (stages: CoordinationStage[]) => {
@@ -250,7 +370,10 @@ export default function App() {
       return next;
     });
     showNotice(
-      `بازه نمودارها از ${toPersianDigits(chartStartJalali)} و شروع رسمی Baseline از ${toPersianDigits(baselineStartJalali)} با موفقیت اعمال شد.`
+      tr(
+        `بازه نمودارها از ${toPersianDigits(chartStartJalali)} و شروع رسمی Baseline از ${toPersianDigits(baselineStartJalali)} با موفقیت اعمال شد.`,
+        `Chart window (${chartStartJalali}) and Official Baseline Start (${baselineStartJalali}) applied successfully.`
+      )
     );
   };
 
@@ -272,7 +395,12 @@ export default function App() {
         };
       }),
     }));
-    showNotice('تغییرات دستی ثبت شد و تمام شاخص‌های داشبورد به‌روزرسانی شدند.');
+    showNotice(
+      tr(
+        'تغییرات دستی ثبت شد و تمام شاخص‌های داشبورد به‌روزرسانی شدند.',
+        'Manual edits saved and all dashboard KPIs recalculated.'
+      )
+    );
   };
 
   const handleRevertTaskToMsp = (taskId: string) => {
@@ -297,7 +425,12 @@ export default function App() {
         };
       }),
     }));
-    showNotice('مقدار ردیف با موفقیت به داده اصلی MS Project بازگردانی شد.');
+    showNotice(
+      tr(
+        'مقدار ردیف با موفقیت به داده اصلی MS Project بازگردانی شد.',
+        'Task row successfully reverted to original MS Project value.'
+      )
+    );
   };
 
   const handleAddTask = (task: OverhaulTask) => {
@@ -305,7 +438,9 @@ export default function App() {
       ...prev,
       tasks: deduplicateTasks([task, ...prev.tasks]),
     }));
-    showNotice(`فعالیت جدید «${task.taskName}» به برنامه اضافه شد.`);
+    showNotice(
+      tr(`فعالیت جدید «${task.taskName}» به برنامه اضافه شد.`, `New task "${task.taskName}" added to schedule.`)
+    );
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -313,7 +448,9 @@ export default function App() {
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== taskId),
     }));
-    showNotice('فعالیت از جدول حذف و محاسبات به‌روزرسانی شد.');
+    showNotice(
+      tr('فعالیت از جدول حذف و محاسبات به‌روزرسانی شد.', 'Task deleted and schedule metrics recalculated.')
+    );
   };
 
   const handleConfirmMspImport = (importedTasks: OverhaulTask[], fileName: string) => {
@@ -322,10 +459,13 @@ export default function App() {
       ...prev,
       tasks: cleanTasks,
       mspFileName: fileName,
-      lastMspSyncAt: `${prev.dailyProgress.find((d) => d.day === prev.currentReportDay)?.dateJalali ?? prev.startDateJalali} — همگام‌سازی زنده`,
+      lastMspSyncAt: `${prev.dailyProgress.find((d) => d.day === prev.currentReportDay)?.dateJalali ?? prev.startDateJalali} — ${tr('همگام‌سازی زنده', 'Live Sync')}`,
     }));
     showNotice(
-      `فایل «${fileName}» با ${formatNumberFa(cleanTasks.length)} فعالیت با موفقیت وارد و همگام‌سازی شد.`
+      tr(
+        `فایل «${fileName}» با ${formatNumberFa(cleanTasks.length)} فعالیت با موفقیت وارد و همگام‌سازی شد.`,
+        `File "${fileName}" with ${formatNumberFa(cleanTasks.length)} tasks imported and synchronized.`
+      )
     );
   };
 
@@ -335,7 +475,10 @@ export default function App() {
     setProjectState(finalized);
     setFilters((f) => ({ ...f, reportDay: finalized.currentReportDay }));
     showNotice(
-      `کل داشبورد (${formatNumberFa(cleanTasks.length)} فعالیت، S-Curve و شیت Data) با فایل «${finalized.mspFileName}» تا روز ${toPersianDigits(finalized.currentReportDay)} همگام‌سازی شد.`
+      tr(
+        `کل داشبورد (${formatNumberFa(cleanTasks.length)} فعالیت، S-Curve و شیت Data) با فایل «${finalized.mspFileName}» تا روز ${toPersianDigits(finalized.currentReportDay)} همگام‌سازی شد.`,
+        `Full dashboard (${formatNumberFa(cleanTasks.length)} tasks, S-Curve & Data Sheet) synced with "${finalized.mspFileName}" up to Day ${finalized.currentReportDay}.`
+      )
     );
   };
 
@@ -347,7 +490,10 @@ export default function App() {
       area: 'ALL',
     });
     showNotice(
-      `پروژه جدید «${freshState.projectName}» از فایل MSP Baseline (${freshState.mspFileName}) با ${formatNumberFa(freshState.tasks.length)} فعالیت از ابتدا پایه‌گذاری شد.`
+      tr(
+        `پروژه جدید «${freshState.projectName}» از فایل MSP Baseline (${freshState.mspFileName}) با ${formatNumberFa(freshState.tasks.length)} فعالیت از ابتدا پایه‌گذاری شد.`,
+        `New project "${freshState.projectName}" established from MSP Baseline (${freshState.mspFileName}) with ${formatNumberFa(freshState.tasks.length)} tasks.`
+      )
     );
   };
 
@@ -416,11 +562,14 @@ export default function App() {
         };
       });
       showNotice(
-        `آمار ${formatNumberFa(parsed.contractors.length)} پیمانکار و واحد سازمانی در ${formatNumberFa(parsed.logs.length)} روز از فایل «${file.name}» بارگذاری شد.`
+        tr(
+          `آمار ${formatNumberFa(parsed.contractors.length)} پیمانکار و واحد سازمانی در ${formatNumberFa(parsed.logs.length)} روز از فایل «${file.name}» بارگذاری شد.`,
+          `Loaded ${formatNumberFa(parsed.contractors.length)} contractors/units across ${formatNumberFa(parsed.logs.length)} days from "${file.name}".`
+        )
       );
     } catch (err) {
       showNotice(
-        err instanceof Error ? err.message : 'خطا در خواندن فایل آمار نیروی انسانی.'
+        err instanceof Error ? err.message : tr('خطا در خواندن فایل آمار نیروی انسانی.', 'Failed to read manpower CSV file.')
       );
     }
   };
@@ -440,7 +589,12 @@ export default function App() {
             }
       ),
     }));
-    showNotice(`نفر-ساعت روز ${toPersianDigits(day)} بر اساس ۸.۵ ساعت به‌ازای هر نفر محاسبه شد.`);
+    showNotice(
+      tr(
+        `نفر-ساعت روز ${toPersianDigits(day)} بر اساس ۸.۵ ساعت به‌ازای هر نفر محاسبه شد.`,
+        `Day ${day} man-hours calculated using 8.5 hrs/person.`
+      )
+    );
   };
 
   const handleUpdateCustomReportConfig = (nextConfig: CustomReportConfig) => {
@@ -449,7 +603,7 @@ export default function App() {
 
   const handleAddAchievement = (ach: DailyAchievement) => {
     setProjectState((prev) => ({ ...prev, achievements: [ach, ...prev.achievements] }));
-    showNotice('دستاورد فنی جدید ثبت شد.');
+    showNotice(tr('دستاورد فنی جدید ثبت شد.', 'New technical achievement added.'));
   };
 
   const handleDeleteAchievement = (id: string) => {
@@ -461,7 +615,12 @@ export default function App() {
 
   const handleAddIssue = (issue: DelayIssueItem) => {
     setProjectState((prev) => ({ ...prev, issues: [issue, ...prev.issues] }));
-    showNotice('مورد تاخیر جدید به فهرست ریسک‌ها و نمودار پارتو اضافه شد.');
+    showNotice(
+      tr(
+        'مورد تاخیر جدید به فهرست ریسک‌ها و نمودار پارتو اضافه شد.',
+        'New delay item added to Risk Register and Pareto chart.'
+      )
+    );
   };
 
   const handleDeleteIssue = (id: string) => {
@@ -482,7 +641,9 @@ export default function App() {
 
   const handleAddDirective = (dir: ExecutiveDirective) => {
     setProjectState((prev) => ({ ...prev, directives: [dir, ...prev.directives] }));
-    showNotice('مصوبه جدید در کارتابل مدیرعامل ثبت شد.');
+    showNotice(
+      tr('مصوبه جدید در کارتابل مدیرعامل ثبت شد.', 'New executive directive added to CEO action log.')
+    );
   };
 
   const handleToggleDirective = (id: string) => {
@@ -505,9 +666,14 @@ export default function App() {
     setDownloadingExcel(true);
     try {
       const fn = await generateThreeLayerExcelDashboard(projectState, filters);
-      showNotice(`فایل اکسل داشبورد نموداردار ۳ لایه (${fn}) تولید و دانلود شد.`);
+      showNotice(
+        tr(
+          `فایل اکسل داشبورد نموداردار ۳ لایه (${fn}) تولید و دانلود شد.`,
+          `3-Layer Excel Dashboard (${fn}) generated and downloaded.`
+        )
+      );
     } catch {
-      showNotice('خطا در تولید فایل اکسل.');
+      showNotice(tr('خطا در تولید فایل اکسل.', 'Failed to generate Excel workbook.'));
     } finally {
       setDownloadingExcel(false);
     }
@@ -525,10 +691,18 @@ export default function App() {
       setProjectState((prev) => applyWeatherForecastToState(prev, payload));
       setWeatherMeta(payload);
       showNotice(
-        `آب‌وهوا و پیش‌بینی سایت نی‌ریز تا پایان پروژه (${formatNumberFa(payload.days.length)} روز) از ${payload.sourceLabel} به‌روزرسانی شد.`
+        tr(
+          `آب‌وهوا و پیش‌بینی سایت نی‌ریز تا پایان پروژه (${formatNumberFa(payload.days.length)} روز) از ${payload.sourceLabel} به‌روزرسانی شد.`,
+          `Neyriz weather forecast updated across ${formatNumberFa(payload.days.length)} project days from ${payload.sourceLabel}.`
+        )
       );
     } catch {
-      showNotice('خطا در دریافت داده‌های آنلاین هواشناسی؛ پیش‌بینی اقلیمی حفظ شد.');
+      showNotice(
+        tr(
+          'خطا در دریافت داده‌های آنلاین هواشناسی؛ پیش‌بینی اقلیمی حفظ شد.',
+          'Online weather fetch failed; fallback climate forecast retained.'
+        )
+      );
     } finally {
       setWeatherLoading(false);
     }
@@ -538,15 +712,21 @@ export default function App() {
     const fresh = createInitialProjectState();
     setProjectState(fresh);
     setFilters({ reportDay: fresh.currentReportDay, discipline: 'ALL', area: 'ALL' });
-    showNotice('تمامی داده‌ها به نسخه مرجع اورهال زمستان ۱۴۰۵ بازنشانی شد.');
+    showNotice(
+      tr(
+        'تمامی داده‌ها به نسخه مرجع اورهال زمستان ۱۴۰۵ بازنشانی شد.',
+        'All project data restored to Winter 1405 baseline seed.'
+      )
+    );
   };
 
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNavLabel = isEn ? activeNavMeta.labelEn : activeNavMeta.labelFa;
   const activeDayDate =
     projectState.dailyProgress.find((d) => d.day === filters.reportDay)?.dateJalali ??
     projectState.startDateJalali;
 
-  const numeralRenderKey = preferences.numeralSystem;
+  const renderKey = `${preferences.numeralSystem}_${lang}`;
 
   const renderGroupedNav = (onSelect?: () => void) => (
     <div className="space-y-4">
@@ -555,7 +735,7 @@ export default function App() {
         return (
           <div key={grp.id}>
             <div className="px-3 mb-1.5 text-[10px] font-bold tracking-wide text-slate-400 dark:text-slate-500">
-              {grp.title}
+              {isEn ? grp.titleEn : grp.titleFa}
             </div>
             <div className="space-y-0.5">
               {items.map((item) => {
@@ -570,7 +750,9 @@ export default function App() {
                       onSelect?.();
                     }}
                     aria-current={active ? 'page' : undefined}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-right transition-colors cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+                      isEn ? 'text-left' : 'text-right'
+                    } ${
                       active
                         ? 'nav-accent-active font-bold'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 font-medium'
@@ -578,9 +760,11 @@ export default function App() {
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-xs whitespace-nowrap truncate">{item.label}</div>
+                      <div className="text-xs whitespace-nowrap truncate">
+                        {isEn ? item.labelEn : item.labelFa}
+                      </div>
                       <div className="text-[10px] opacity-70 truncate mt-0.5 font-normal">
-                        {item.shortDesc}
+                        {isEn ? item.shortDescEn : item.shortDescFa}
                       </div>
                     </div>
                   </button>
@@ -595,11 +779,16 @@ export default function App() {
 
   return (
     <div
-      key={numeralRenderKey}
+      key={renderKey}
+      dir={dir}
       className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
     >
-      {/* Desktop Sidebar Navigation (RTL right-hand rail) */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:w-68 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
+      {/* Desktop Sidebar Navigation */}
+      <aside
+        className={`no-print hidden lg:flex lg:flex-col lg:w-68 lg:shrink-0 ${
+          isEn ? 'border-r' : 'border-l'
+        } border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen`}
+      >
         {/* Brand Block */}
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
           <BrandLogo imgClassName="h-9 w-auto object-contain" framed />
@@ -608,13 +797,13 @@ export default function App() {
               NGHSCO Command
             </div>
             <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug truncate">
-              {projectState.plantUnit}
+              {isEn ? 'PERED Direct Reduction Unit' : projectState.plantUnit}
             </div>
           </div>
         </div>
 
         {/* Grouped Navigation Links */}
-        <nav aria-label="ناوبری اصلی داشبورد" className="flex-1 p-2.5 overflow-y-auto">
+        <nav aria-label={tr('ناوبری اصلی داشبورد', 'Main Dashboard Navigation')} className="flex-1 p-2.5 overflow-y-auto">
           {renderGroupedNav()}
         </nav>
 
@@ -627,7 +816,9 @@ export default function App() {
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {downloadingExcel ? 'در حال ساخت اکسل...' : 'اکسل داشبورد نموداردار (.xlsx)'}
+            {downloadingExcel
+              ? tr('در حال ساخت اکسل...', 'Building Excel...')
+              : tr('اکسل داشبورد نموداردار (.xlsx)', '3-Layer Dashboard (.xlsx)')}
           </button>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 text-center truncate tabular-nums">
             {projectState.mspFileName}
@@ -643,7 +834,11 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col border-l border-slate-200 dark:border-slate-800">
+          <div
+            className={`relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col ${
+              isEn ? 'border-r' : 'border-l'
+            } border-slate-200 dark:border-slate-800`}
+          >
             <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2.5 min-w-0">
                 <BrandLogo imgClassName="h-7 w-auto object-contain" framed />
@@ -652,7 +847,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                aria-label="بستن منو"
+                aria-label={tr('بستن منو', 'Close Menu')}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
@@ -673,7 +868,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="باز کردن منوی ناوبری"
+              aria-label={tr('باز کردن منوی ناوبری', 'Open Navigation Menu')}
               className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Menu className="w-5 h-5" />
@@ -685,13 +880,13 @@ export default function App() {
             />
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <span className="hidden sm:inline text-slate-400 dark:text-slate-500 whitespace-nowrap truncate max-w-[220px]">
-                {projectState.projectName}
+                {isEn ? 'NGHSCO Winter 1405 Overhaul' : projectState.projectName}
               </span>
               <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
                 /
               </span>
               <h1 className="font-bold text-slate-900 dark:text-white truncate">
-                {activeNavMeta.label}
+                {activeNavLabel}
               </h1>
             </div>
           </div>
@@ -701,12 +896,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => openSettingsModal('display')}
-              aria-label="تنظیمات کاربری"
-              title="تنظیمات کاربری و راهنمای سرور هوش مصنوعی"
+              aria-label={tr('تنظیمات کاربری', 'User Settings')}
+              title={tr('تنظیمات کاربری، زبان و راهنمای سرور هوش مصنوعی', 'User Settings, Language & AI Guide')}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">تنظیمات</span>
+              <span className="hidden md:inline">{tr('تنظیمات', 'Settings')}</span>
             </button>
             <button
               type="button"
@@ -716,21 +911,30 @@ export default function App() {
                   themeMode: p.themeMode === 'dark' ? 'light' : 'dark',
                 }))
               }
-              aria-label={isDark ? 'تغییر به تم روشن مدیریتی' : 'تغییر به حالت جلسه تاریک'}
-              title={isDark ? 'تم روشن مدیریتی' : 'حالت نمایش جلسه (تاریک)'}
+              aria-label={
+                isDark
+                  ? tr('تغییر به تم روشن مدیریتی', 'Switch to Light Mode')
+                  : tr('تغییر به حالت جلسه تاریک', 'Switch to Dark Meeting Mode')
+              }
+              title={isDark ? tr('تم روشن مدیریتی', 'Light Executive Theme') : tr('حالت نمایش جلسه (تاریک)', 'Dark Meeting Mode')}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isDark ? 'تم روشن' : 'حالت جلسه'}</span>
+              <span className="hidden sm:inline">
+                {isDark ? tr('تم روشن', 'Light Mode') : tr('حالت جلسه', 'Dark Mode')}
+              </span>
             </button>
             <button
               type="button"
               onClick={() => openMspModal('daily_sync')}
-              title="بارگذاری فایل خروجی MS Project (.xml / .xlsx / .csv) برای همگام‌سازی روزانه یا شروع پروژه جدید"
+              title={tr(
+                'بارگذاری فایل خروجی MS Project (.xml / .xlsx / .csv) برای همگام‌سازی روزانه یا شروع پروژه جدید',
+                'Import MS Project (.xml / .xlsx / .csv) for daily sync or new baseline setup'
+              )}
               className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              بارگذاری XML / اکسل MSP
+              {tr('بارگذاری XML / اکسل MSP', 'Import MSP XML / Excel')}
             </button>
           </div>
         </header>
@@ -741,7 +945,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
                 <label htmlFor="global-day-select" className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                  روز گزارش:
+                  {tr('روز گزارش:', 'Report Day:')}
                 </label>
                 <select
                   id="global-day-select"
@@ -753,8 +957,14 @@ export default function App() {
                 >
                   {projectState.dailyProgress.map((d) => (
                     <option key={d.day} value={d.day}>
-                      روز {toPersianDigits(d.day)} ({toPersianDigits(d.dateJalali)})
-                      {d.day === projectState.currentReportDay ? ' — جاری' : ''}
+                      {tr(
+                        `روز ${toPersianDigits(d.day)} (${toPersianDigits(d.dateJalali)})${
+                          d.day === projectState.currentReportDay ? ' — جاری' : ''
+                        }`,
+                        `Day ${d.day} (${d.dateJalali})${
+                          d.day === projectState.currentReportDay ? ' — Active' : ''
+                        }`
+                      )}
                     </option>
                   ))}
                 </select>
@@ -762,7 +972,7 @@ export default function App() {
 
               <div className="flex items-center gap-2">
                 <label htmlFor="global-disc-select" className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                  گرایش:
+                  {tr('گرایش:', 'Discipline:')}
                 </label>
                 <select
                   id="global-disc-select"
@@ -772,10 +982,12 @@ export default function App() {
                   }
                   className="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
                 >
-                  <option value="ALL">همه گرایش‌ها (۴ گرایش)</option>
+                  <option value="ALL">
+                    {tr('همه گرایش‌ها (۴ گرایش)', 'All Disciplines (4)')}
+                  </option>
                   {DISCIPLINE_LIST.map((d) => (
                     <option key={d} value={d}>
-                      {DISCIPLINE_LABELS[d]}
+                      {getDisciplineLabel(d, lang)}
                     </option>
                   ))}
                 </select>
@@ -783,7 +995,7 @@ export default function App() {
 
               <div className="flex items-center gap-2">
                 <label htmlFor="global-area-select" className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                  ناحیه:
+                  {tr('ناحیه:', 'Area:')}
                 </label>
                 <select
                   id="global-area-select"
@@ -793,10 +1005,12 @@ export default function App() {
                   }
                   className="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
                 >
-                  <option value="ALL">همه نواحی (Core / MHU / Utility)</option>
+                  <option value="ALL">
+                    {tr('همه نواحی (Core / MHU / Utility)', 'All Areas (Core / MHU / Utility)')}
+                  </option>
                   {AREA_LIST.map((a) => (
                     <option key={a} value={a}>
-                      {a}
+                      {translateAreaAny(a, lang, true)}
                     </option>
                   ))}
                 </select>
@@ -816,15 +1030,20 @@ export default function App() {
                   }
                   className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
                 >
-                  بازنشانی فیلترها
+                  {tr('بازنشانی فیلترها', 'Reset Filters')}
                 </button>
               )}
             </div>
 
             <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums flex items-center gap-2">
-              <span>تاریخ گزارش: {toPersianDigits(activeDayDate)}</span>
+              <span>
+                {tr('تاریخ گزارش:', 'Report Date:')} {toPersianDigits(activeDayDate)}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>حجم کار WBS: {formatNumberFa(kpis.totalBaselineHours)} نفر-ساعت</span>
+              <span>
+                {tr('حجم کار WBS:', 'WBS Workload:')} {formatNumberFa(kpis.totalBaselineHours)}{' '}
+                {tr('نفر-ساعت', 'man-hrs')}
+              </span>
             </div>
           </div>
         </div>
@@ -840,7 +1059,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setToastMsg(null)}
-              aria-label="بستن پیام"
+              aria-label={tr('بستن پیام', 'Dismiss Message')}
               className="text-emerald-700 dark:text-emerald-300 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -999,7 +1218,12 @@ export default function App() {
               filters={filters}
               onApplyToExecutiveNote={(note) => {
                 setProjectState((prev) => ({ ...prev, executiveSummaryNote: note }));
-                showNotice('متن تحلیل در یادداشت مدیریتی و گزارش PDF یک‌صفحه‌ای مدیرعامل ثبت شد.');
+                showNotice(
+                  tr(
+                    'متن تحلیل در یادداشت مدیریتی و گزارش PDF یک‌صفحه‌ای مدیرعامل ثبت شد.',
+                    'Analysis text applied to Executive Brief & 1-Page CEO PDF Report.'
+                  )
+                );
               }}
               onOpenAiSettings={() => openSettingsModal('ai_server')}
             />
@@ -1034,10 +1258,15 @@ export default function App() {
         <footer className="no-print border-t border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 py-3 mt-4 max-w-[1440px] w-full mx-auto flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-2.5">
             <BrandLogo imgClassName="h-6 w-auto object-contain" framed />
-            <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · سامانه یکپارچه مدیریت تعمیرات اساسی PERED</span>
+            <span>
+              {tr(
+                'مجتمع فولاد غدیر نی‌ریز (NGHSCO) · سامانه یکپارچه مدیریت تعمیرات اساسی PERED',
+                'Neyriz Ghadir Steel Complex (NGHSCO) · PERED Overhaul Management Platform'
+              )}
+            </span>
           </div>
           <div className="flex items-center gap-2">
-            <span>طراحی و مهندسی سامانه:</span>
+            <span>{tr('طراحی و مهندسی سامانه:', 'Platform Engineering:')}</span>
             <span className="font-semibold text-slate-700 dark:text-slate-200" dir="ltr">
               Masoud A.
             </span>
@@ -1070,4 +1299,4 @@ export default function App() {
       <OfflineIndicator />
     </div>
   );
-}
+};

@@ -8,8 +8,16 @@ import type {
   OverhaulProjectState,
   OverhaulTask,
   PlantArea,
+  PlatformLanguage,
 } from '../types/overhaul';
-import { AREA_LABELS, AREA_LIST, DISCIPLINE_LABELS, DISCIPLINE_LIST } from './format';
+import {
+  AREA_LABELS,
+  AREA_LIST,
+  DISCIPLINE_LABELS,
+  DISCIPLINE_LIST,
+  getAreaLabel,
+  getDisciplineLabel,
+} from './format';
 
 export interface ExecutiveKpiSummary {
   totalBaselineHours: number;
@@ -81,6 +89,23 @@ export interface DimensionMetric {
   weightPct: number;
   taskCount: number;
   delayedCount: number;
+}
+
+export interface ResourceMetric {
+  resourceName: string;
+  baselineHours: number;
+  actualHours: number;
+  remainingHours: number;
+  plannedPct: number;
+  actualPct: number;
+  variancePct: number;
+  spi: number;
+  weightPct: number;
+  taskCount: number;
+  criticalTaskCount: number;
+  completedTaskCount: number;
+  delayedCount: number;
+  disciplines: Discipline[];
 }
 
 export interface HeatmapCell {
@@ -593,6 +618,128 @@ function aggregateDimension(
 }
 
 /**
+ * Split multi-resource strings from MSP XML / CSV (e.g. "مکانیک، برق") into clean unique names.
+ */
+export function parseTaskResourceNames(raw?: string): string[] {
+  const clean = (raw ?? '').trim();
+  if (!clean || clean === '—' || clean === '-') {
+    return ['تخصیص‌نیافته'];
+  }
+  const tokens = clean
+    .split(/[,،;/|]+/)
+    .map((s) => s.trim())
+    .filter((s) => Boolean(s) && s !== '—' && s !== '-');
+
+  if (tokens.length === 0) return ['تخصیص‌نیافته'];
+  const unique = Array.from(new Set(tokens));
+  if (unique.length > 1) {
+    return unique.filter((t) => t !== 'تخصیص‌یافته در MSP');
+  }
+  return unique;
+}
+
+/**
+ * Compute workload, progress, SPI, and status breakdown grouped by MSP Resource Name.
+ * Splits multi-resource task hours evenly across assigned resources so total baselineHours
+ * stays conserved with the filtered task total.
+ */
+export function computeResourceBreakdown(
+  state: OverhaulProjectState,
+  filters: GlobalFilters
+): ResourceMetric[] {
+  const effectiveDay = Math.min(filters.reportDay, state.currentReportDay);
+  const scopedTasks = filterTasks(state.tasks, filters);
+  const grandTotalHours = scopedTasks.reduce((acc, t) => acc + t.baselineWork, 0);
+
+  interface Bucket {
+    baselineExact: number;
+    actualExact: number;
+    weightedPlanned: number;
+    weightedActual: number;
+    taskCount: number;
+    criticalTaskCount: number;
+    completedTaskCount: number;
+    delayedCount: number;
+    disciplines: Set<Discipline>;
+  }
+
+  const buckets = new Map<string, Bucket>();
+
+  for (const task of scopedTasks) {
+    const resources = parseTaskResourceNames(task.resourceNames);
+    const shareFactor = 1 / Math.max(1, resources.length);
+    const sharedBaseline = task.baselineWork * shareFactor;
+    const plannedPct = getTaskPlannedPctAtDay(task, filters.reportDay, state.currentReportDay);
+    const actualPct = getTaskActualPctAtDay(
+      task,
+      effectiveDay,
+      state.currentReportDay,
+      state.dailyProgress
+    );
+    const sharedActualWork =
+      effectiveDay === state.currentReportDay
+        ? task.actualWork * shareFactor
+        : (actualPct / 100) * sharedBaseline;
+    const isCompleted = task.percentComplete >= 100 || task.status === 'completed';
+    const isDelayed = task.status === 'delayed' || task.status === 'halted';
+
+    for (const resName of resources) {
+      let b = buckets.get(resName);
+      if (!b) {
+        b = {
+          baselineExact: 0,
+          actualExact: 0,
+          weightedPlanned: 0,
+          weightedActual: 0,
+          taskCount: 0,
+          criticalTaskCount: 0,
+          completedTaskCount: 0,
+          delayedCount: 0,
+          disciplines: new Set<Discipline>(),
+        };
+        buckets.set(resName, b);
+      }
+      b.baselineExact += sharedBaseline;
+      b.actualExact += sharedActualWork;
+      b.weightedPlanned += sharedBaseline * plannedPct;
+      b.weightedActual += sharedBaseline * actualPct;
+      b.taskCount += 1;
+      if (task.critical) b.criticalTaskCount += 1;
+      if (isCompleted) b.completedTaskCount += 1;
+      if (isDelayed) b.delayedCount += 1;
+      b.disciplines.add(task.discipline);
+    }
+  }
+
+  return Array.from(buckets.entries())
+    .map(([resourceName, b]) => {
+      const baselineHours = Math.round(b.baselineExact);
+      const actualHours = Math.round(b.actualExact);
+      const plannedPct = round1(safeDivide(b.weightedPlanned, b.baselineExact, 0));
+      const actualPct = round1(safeDivide(b.weightedActual, b.baselineExact, 0));
+      const variancePct = round1(actualPct - plannedPct);
+      const spi = round2(safeDivide(actualPct, plannedPct, 1));
+      return {
+        resourceName,
+        baselineHours,
+        actualHours,
+        remainingHours: Math.max(0, baselineHours - actualHours),
+        plannedPct,
+        actualPct,
+        variancePct,
+        spi,
+        weightPct: round1(safeDivide(b.baselineExact * 100, grandTotalHours, 0)),
+        taskCount: b.taskCount,
+        criticalTaskCount: b.criticalTaskCount,
+        completedTaskCount: b.completedTaskCount,
+        delayedCount: b.delayedCount,
+        disciplines: Array.from(b.disciplines),
+      };
+    })
+    .sort((a, b) => b.baselineHours - a.baselineHours || b.taskCount - a.taskCount);
+}
+
+/**
  * Compute 4 Disciplines × 3 Plant Areas Cross-Sectional Deviation Heatmap.
  */
 export function computeHeatmapMatrix(
@@ -858,7 +1005,8 @@ const AREA_COLORS: Record<PlantArea, string> = {
  */
 export function computeDataSheetSnapshot(
   rows: DailyDataSheetRow[],
-  selectedDay?: number
+  selectedDay?: number,
+  lang: PlatformLanguage = 'fa'
 ): DataSheetSnapshot {
   const sorted = [...rows].sort((a, b) => a.day - b.day);
   const lastRow = sorted[sorted.length - 1];
@@ -927,7 +1075,7 @@ export function computeDataSheetSnapshot(
   const disciplineDonuts: DataSheetDonutMetric[] = [
     buildMetric(
       'Mechanical',
-      DISCIPLINE_LABELS.Mechanical,
+      getDisciplineLabel('Mechanical', lang),
       DISC_COLORS.Mechanical,
       activeRow?.mechanicalActualHrs ?? null,
       activeRow?.mechanicalPlanHrs ?? 0,
@@ -936,7 +1084,7 @@ export function computeDataSheetSnapshot(
     ),
     buildMetric(
       'Electrical',
-      DISCIPLINE_LABELS.Electrical,
+      getDisciplineLabel('Electrical', lang),
       DISC_COLORS.Electrical,
       activeRow?.electricalActualHrs ?? null,
       activeRow?.electricalPlanHrs ?? 0,
@@ -945,7 +1093,7 @@ export function computeDataSheetSnapshot(
     ),
     buildMetric(
       'Instrumentation',
-      DISCIPLINE_LABELS.Instrumentation,
+      getDisciplineLabel('Instrumentation', lang),
       DISC_COLORS.Instrumentation,
       activeRow?.instrumentationActualHrs ?? null,
       activeRow?.instrumentationPlanHrs ?? 0,
@@ -954,7 +1102,7 @@ export function computeDataSheetSnapshot(
     ),
     buildMetric(
       'Refractory',
-      DISCIPLINE_LABELS.Refractory,
+      getDisciplineLabel('Refractory', lang),
       DISC_COLORS.Refractory,
       activeRow?.refractoryActualHrs ?? null,
       activeRow?.refractoryPlanHrs ?? 0,
@@ -966,7 +1114,7 @@ export function computeDataSheetSnapshot(
   const areaDonuts: DataSheetDonutMetric[] = [
     buildMetric(
       'Core',
-      AREA_LABELS.Core,
+      getAreaLabel('Core', lang),
       AREA_COLORS.Core,
       activeRow?.coreActualHrs ?? null,
       activeRow?.corePlanHrs ?? 0,
@@ -975,7 +1123,7 @@ export function computeDataSheetSnapshot(
     ),
     buildMetric(
       'MHU',
-      AREA_LABELS.MHU,
+      getAreaLabel('MHU', lang),
       AREA_COLORS.MHU,
       activeRow?.mhuActualHrs ?? null,
       activeRow?.mhuPlanHrs ?? 0,
@@ -984,7 +1132,7 @@ export function computeDataSheetSnapshot(
     ),
     buildMetric(
       'Utility',
-      AREA_LABELS.Utility,
+      getAreaLabel('Utility', lang),
       AREA_COLORS.Utility,
       activeRow?.utilityActualHrs ?? null,
       activeRow?.utilityPlanHrs ?? 0,
@@ -1020,6 +1168,12 @@ export function computeDataSheetSnapshot(
   }));
 
   const conciseAreaLabel = (key: string): string => {
+    if (lang === 'en') {
+      if (key === 'Core') return 'Area: Core';
+      if (key === 'MHU') return 'Area: MHU';
+      if (key === 'Utility') return 'Area: Utility';
+      return key;
+    }
     if (key === 'Core') return 'ناحیه Core';
     if (key === 'MHU') return 'ناحیه MHU';
     if (key === 'Utility') return 'ناحیه Utility';
@@ -1127,19 +1281,53 @@ export function computeDataSheetSnapshot(
  */
 export function buildOfflineStoAuditReport(
   state: OverhaulProjectState,
-  filters: GlobalFilters
+  filters: GlobalFilters,
+  lang: PlatformLanguage = 'fa'
 ): string {
   const kpis = computeExecutiveKpis(state, filters);
-  const ds = computeDataSheetSnapshot(state.dataSheetRows);
+  const ds = computeDataSheetSnapshot(state.dataSheetRows, undefined, lang);
   const pareto = computeParetoAnalysis(state.issues, filters);
+  const resources = computeResourceBreakdown(state, filters);
   const delayedCritical = state.tasks
     .filter((t) => t.critical && (t.status === 'delayed' || t.status === 'attention'))
-    .sort((a, b) => (a.percentComplete - a.plannedPercentAtDay10) - (b.percentComplete - b.plannedPercentAtDay10))
+    .sort((a, b) => (a.percentComplete - a.plannedPercentAtDay10) - (b.percentComplete - a.plannedPercentAtDay10))
     .slice(0, 3);
   const laggingDisc = [...ds.disciplineDonuts].sort((a, b) => a.varianceHrs - b.varianceHrs)[0];
   const leadingDisc = [...ds.disciplineDonuts].sort((a, b) => b.actualPct - a.actualPct)[0];
+  const topResource = resources[0];
   const activeStages = state.coordinationStages.filter((s) => s.status === 'at_risk' || s.status === 'active');
   const completedStagesCount = state.coordinationStages.filter((s) => s.status === 'completed').length;
+
+  if (lang === 'en') {
+    return [
+      `# Offline STO Engineering Diagnostic Report (${state.projectName})`,
+      '',
+      '## 1. Macro Progress Status (Source: Daily Data Sheet & WBS)',
+      `- **Latest Logged Data Sheet Day (Day ${ds.activeDay} — ${ds.activeDateJalali}):** Actual progress **${ds.overhaulActualPct}%** (${ds.overhaulActualHrs.toLocaleString('en-US')} man-hrs) vs. Baseline Plan **${ds.overhaulPlanPct}%** (${ds.overhaulPlanHrs.toLocaleString('en-US')} man-hrs) and Revised Plan **${ds.overhaulPlanFixPct}%**.`,
+      `- **Cumulative Variance & SPI:** Cumulative Data Sheet variance is **${ds.variancePct}%** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} man-hrs) with **SPI = ${ds.spi}**. Total ${ds.totalDays}-day baseline scope: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** man-hrs (Remaining: ${ds.remainingPlanHrs.toLocaleString('en-US')} man-hrs).`,
+      `- **Detailed WBS Analysis (MS Project — ${state.dailyProgress[filters.reportDay - 1]?.dateJalali ?? `Day ${filters.reportDay}`}):** Weighted actual **${kpis.actualProgressPct}%** vs. planned **${kpis.plannedProgressPct}%** (SPI = ${kpis.spi}), ${kpis.completedTaskCount} of ${kpis.totalTaskCount} work packages completed, required burn rate ${kpis.requiredDailyBurnHours.toLocaleString('en-US')} man-hrs/day.`,
+      '',
+      '## 2. Discipline, Area & Resource Bottleneck Root-Cause',
+      `- **Highest Man-Hour Backlog:** **${laggingDisc.label}** at ${laggingDisc.actualHrs.toLocaleString('en-US')} actual hrs vs. ${laggingDisc.planHrs.toLocaleString('en-US')} planned (Variance: ${laggingDisc.varianceHrs.toLocaleString('en-US')} hrs, ${laggingDisc.actualPct}% complete).`,
+      `- **Leading Discipline:** **${leadingDisc.label}** at **${leadingDisc.actualPct}%** (${leadingDisc.actualHrs.toLocaleString('en-US')} man-hrs).`,
+      `- **Top Resource Workload:** **${topResource?.resourceName ?? 'N/A'}** carrying **${(topResource?.baselineHours ?? 0).toLocaleString('en-US')}** baseline hrs (${topResource?.weightPct ?? 0}% share, ${topResource?.actualPct ?? 0}% complete, SPI = ${topResource?.spi ?? 1}).`,
+      `- **Primary Pareto Delay Cause:** "${pareto[0]?.category ?? 'None recorded'}" (${pareto[0]?.sharePct ?? 0}% share, ${pareto[0]?.impactHours ?? 0} hrs impact).`,
+      '',
+      '## 3. Critical Path Risks & Inter-Unit Coordination',
+      ...(delayedCritical.length > 0
+        ? delayedCritical.map(
+            (t, i) =>
+              `${i + 1}. **[${t.wbs}] ${t.taskName}** (${getDisciplineLabel(t.discipline, 'en')} / ${getAreaLabel(t.area, 'en')}) — Actual ${t.percentComplete}% vs. Plan ${t.plannedPercentAtDay10}% | Mitigation: ${t.correctiveAction || 'Accelerate critical workfront'}`
+          )
+        : ['- No critical-path tasks are currently flagged as delayed or requiring escalation.']),
+      `- **Handover Gate Readiness (MC):** ${completedStagesCount} of ${state.coordinationStages.length} handover gates completed, ${activeStages.length} active/monitored gates in progress.`,
+      '',
+      '## 4. Recommended 24-Hour Operational Actions (Offline Engine)',
+      `1. **Reallocate Crew Capacity to ${laggingDisc.label} & Core Unit:** Recover the ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} man-hr deficit via night-shift overlap and clearing scaffolding/refractory interferences.`,
+      `2. **Weather-Safe Execution (${ds.minTemp ?? '—'} to ${ds.maxTemp ?? '—'} °C):** Enforce lifting and leak-test checklists prior to MC certificate sign-off.`,
+      `3. **Advance MC-to-Cold-Run Chain:** Expedite Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}%) and MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}%) clearance for parallel pre-commissioning.`,
+    ].join('\n');
+  }
 
   return [
     `# گزارش تحلیل مهندسی آفلاین اورهال (${state.projectName})`,
@@ -1149,9 +1337,10 @@ export function buildOfflineStoAuditReport(
     `- **انحراف کل و شاخص زمانی:** انحراف تجمعی شیت Data برابر **${ds.variancePct}٪** (${ds.varianceHrs >= 0 ? '+' : ''}${ds.varianceHrs.toLocaleString('en-US')} نفر-ساعت) و شاخص **SPI = ${ds.spi}** است. حجم کل برنامه ${ds.totalDays} روزه: **${ds.totalBaselinePlanHrs.toLocaleString('en-US')}** نفر-ساعت (باقی‌مانده: ${ds.remainingPlanHrs.toLocaleString('en-US')} نفر-ساعت).`,
     `- **تحلیل WBS تفصیلی (MS Project — تاریخ ${state.dailyProgress[filters.reportDay - 1]?.dateJalali ?? `روز ${filters.reportDay}`}):** پیشرفت وزنی ${kpis.actualProgressPct}٪ در برابر ${kpis.plannedProgressPct}٪ (SPI = ${kpis.spi})، تکمیل ${kpis.completedTaskCount} از ${kpis.totalTaskCount} بسته کاری و نرخ مورد نیاز ${kpis.requiredDailyBurnHours.toLocaleString('en-US')} نفر-ساعت/روز.`,
     '',
-    '## ۲. ریشه‌یابی گلوگاه‌های گرایشی و نواحی',
+    '## ۲. ریشه‌یابی گلوگاه‌های گرایشی، نواحی و منابع',
     `- **بیشترین عقب‌ماندگی نفر-ساعت (شیت Data):** گرایش **${laggingDisc.label}** با ${laggingDisc.actualHrs.toLocaleString('en-US')} نفر-ساعت واقعی در برابر ${laggingDisc.planHrs.toLocaleString('en-US')} برنامه‌ای (انحراف ${laggingDisc.varianceHrs.toLocaleString('en-US')} نفر-ساعت، پیشرفت ${laggingDisc.actualPct}٪).`,
     `- **پیشتاز اجرا:** گرایش **${leadingDisc.label}** با پیشرفت **${leadingDisc.actualPct}٪** (${leadingDisc.actualHrs.toLocaleString('en-US')} نفر-ساعت).`,
+    `- **بیشترین حجم کار در سطح منابع (Resource Name):** منبع **${topResource?.resourceName ?? '—'}** با سهم **${topResource?.weightPct ?? 0}٪** (${(topResource?.baselineHours ?? 0).toLocaleString('en-US')} نفر-ساعت مبنا و پیشرفت ${topResource?.actualPct ?? 0}٪).`,
     `- **علت اول پارتو توقفات:** «${pareto[0]?.category ?? '—'}» با سهم **${pareto[0]?.sharePct ?? 0}٪** (${pareto[0]?.impactHours ?? 0} نفر-ساعت اثر تاخیر).`,
     '',
     '## ۳. ریسک‌های مسیر بحرانی (Critical Path) و سامانه هماهنگی',

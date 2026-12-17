@@ -14,7 +14,9 @@ import {
   computeHeatmapMatrix,
   computeManpowerProductivity,
   computeParetoAnalysis,
+  computeResourceBreakdown,
   computeSCurveSeries,
+  parseTaskResourceNames,
 } from './analytics';
 import {
   buildSampleMspCsvString,
@@ -468,4 +470,41 @@ test('computeDataSheetSnapshot scopes by selectedDay cleanly, handles empty rows
   assert.equal(advanceJalaliDate('1405/09/30', 1), '1405/10/01');
   assert.equal(advanceJalaliDate('1405/10/08', 1), '1405/10/09');
 });
+
+test('computeResourceBreakdown aggregates MSP Resource Names with baseline hour conservation and bilingual reports', () => {
+  assert.deepEqual(parseTaskResourceNames('مکانیک، برق'), ['مکانیک', 'برق']);
+  assert.deepEqual(parseTaskResourceNames(''), ['تخصیص‌نیافته']);
+
+  const state = createInitialProjectState();
+  const allResources = computeResourceBreakdown(state, {
+    reportDay: 3,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  assert.ok(allResources.length >= 10);
+  const sumBaseline = allResources.reduce((s, r) => s + r.baselineHours, 0);
+  // Rounding across ~15 resources keeps total within +/- 15 hours of 30,296
+  assert.ok(Math.abs(sumBaseline - 30296) <= 15, `sumBaseline=${sumBaseline}`);
+
+  const mechResources = computeResourceBreakdown(state, {
+    reportDay: 3,
+    discipline: 'Mechanical',
+    area: 'Core',
+  });
+  assert.ok(mechResources.length > 0);
+  assert.ok(mechResources.every((r) => r.disciplines.includes('Mechanical')));
+
+  const enSnap = computeDataSheetSnapshot(ATTACHED_EXCEL_DATA_SHEET, undefined, 'en');
+  assert.equal(enSnap.disciplineDonuts[0].label, 'Mechanical');
+  assert.ok(enSnap.areaDonuts[0].label.startsWith('Core'));
+
+  const enReport = buildOfflineStoAuditReport(
+    state,
+    { reportDay: 3, discipline: 'ALL', area: 'ALL' },
+    'en'
+  );
+  assert.ok(enReport.includes('Offline STO Engineering Diagnostic Report'));
+  assert.ok(enReport.includes('Critical Path Risks'));
+});
+
 

@@ -30,8 +30,10 @@ export type FontScaleSetting = 'compact' | 'standard' | 'large' | 'presentation'
 export type ThemeModeSetting = 'light' | 'dark' | 'high_contrast';
 export type NumeralSystemSetting = 'persian' | 'latin';
 export type TableDensitySetting = 'comfortable' | 'compact';
+export type PlatformLanguage = 'fa' | 'en';
 
 export interface UserPreferences {
+  language: PlatformLanguage;
   themeMode: ThemeModeSetting;
   accent: AccentThemeId;
   fontFamily: FontFamilySetting;

@@ -21,9 +21,19 @@ import type {
   GlobalFilters,
   OverhaulProjectState,
 } from '../types/overhaul';
-import { createDefaultCustomReportConfig } from '../data/customReportSeed';
+import {
+  createDefaultCustomReportConfig,
+  DEFAULT_WIDGET_ORDER,
+  DEFAULT_WIDGET_TITLES,
+} from '../data/customReportSeed';
 import { computeDataSheetSnapshot, safeDivide } from '../utils/analytics';
-import { formatShortJalaliTick, toPersianDigits } from '../utils/format';
+import { formatNumberFa, formatShortJalaliTick, toPersianDigits } from '../utils/format';
+import {
+  translateAreaAny,
+  translateDisciplineAny,
+  translateRiskLabel,
+  useI18n,
+} from '../utils/i18n';
 import { exportElementToA4Pdf } from '../utils/pdfExport';
 import { BrandLogo } from './BrandLogo';
 import { DigitalSignatureMark } from './DigitalSignatureBadge';
@@ -37,19 +47,29 @@ interface CustomExecutiveReportProps {
 }
 
 const DISC_GAUGE_COLORS: Record<string, string> = {
-  Instrumentation: '#EAB308',
+  Instrumentation: '#D97706',
   Refractory: '#2563EB',
   Mechanical: '#1E293B',
-  Electrical: '#22C55E',
+  Electrical: '#059669',
+};
+
+const DEFAULT_WIDGET_TITLES_EN: Record<CustomReportWidgetId, string> = {
+  scurve: 'Overhaul S-Curve Progress (%)',
+  disc_gauges: 'Discipline Actual Progress (%)',
+  daily_variance: 'Daily Schedule Variance (%)',
+  disc_volume: 'Executed Man-Hours by Discipline',
+  area_bars: 'Area Man-Hours (Completed vs Total Forecast)',
+  risks_donut: 'Daily Risks & Bottlenecks',
+  key_activities: 'Key Overhaul Activities',
 };
 
 function getActivityProgressCellStyle(pct: number): React.CSSProperties {
-  if (pct >= 95) return { backgroundColor: '#63BE7B', color: '#052E16' };
-  if (pct >= 60) return { backgroundColor: '#8ED09E', color: '#052E16' };
-  if (pct >= 25) return { backgroundColor: '#B8E1C1', color: '#14532D' };
-  if (pct >= 8) return { backgroundColor: '#DCF1E0', color: '#1E293B' };
-  if (pct > 0) return { backgroundColor: '#ECF7EE', color: '#334155' };
-  return { backgroundColor: '#F3F4F6', color: '#475569' };
+  if (pct >= 95) return { backgroundColor: '#10B981', color: '#FFFFFF' };
+  if (pct >= 60) return { backgroundColor: '#6EE7B7', color: '#064E3B' };
+  if (pct >= 25) return { backgroundColor: '#A7F3D0', color: '#065F46' };
+  if (pct >= 8) return { backgroundColor: '#D1FAE5', color: '#065F46' };
+  if (pct > 0) return { backgroundColor: '#ECFDF5', color: '#334155' };
+  return { backgroundColor: '#F1F5F9', color: '#64748B' };
 }
 
 export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
@@ -59,6 +79,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   onOpenMspImport,
   onNotify,
 }) => {
+  const { lang, isEn, dir, tr } = useI18n();
   const sheetRef = useRef<HTMLDivElement>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
@@ -81,8 +102,8 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
       : latestRecordedSnap.activeDay;
 
   const dsSnap = useMemo(
-    () => computeDataSheetSnapshot(state.dataSheetRows, targetSnapDay),
-    [state.dataSheetRows, targetSnapDay]
+    () => computeDataSheetSnapshot(state.dataSheetRows, targetSnapDay, lang),
+    [state.dataSheetRows, targetSnapDay, lang]
   );
 
   const activeDayRow = useMemo(
@@ -106,36 +127,50 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   const tempMax = isLive ? dsSnap.maxTemp ?? 14 : config.manualTempMax;
   const tempMin = isLive ? dsSnap.minTemp ?? 0 : config.manualTempMin;
 
-  // Discipline values (ordered visually right-to-left: Electrical, Mechanical, Refractory, Instrumentation)
+  // Discipline values (ordered visually right-to-left in FA, left-to-right in EN)
   const disciplineCards = useMemo(() => {
     const orderKeys = ['Electrical', 'Mechanical', 'Refractory', 'Instrumentation'] as const;
     return orderKeys.map((key) => {
       const found = dsSnap.disciplineDonuts.find((d) => d.key === key);
       return {
         key,
+        displayLabel: translateDisciplineAny(key, lang),
         actualPct: Math.round(found?.actualPct ?? 0),
         actualHrs: Math.round(found?.actualHrs ?? 0),
-        color: DISC_GAUGE_COLORS[key] ?? '#009E49',
+        planHrs: Math.round(found?.planHrs ?? 0),
+        color: DISC_GAUGE_COLORS[key] ?? '#059669',
       };
     });
-  }, [dsSnap.disciplineDonuts]);
+  }, [dsSnap.disciplineDonuts, lang]);
 
-  // Area progress bars (Core, Utility, MHU)
+  // Two-part Area progress bars: outer hollow track = 100% forecasted total volume (baselineTotalHrs),
+  // inner filled green bar = actualPct% completed of that area's forecasted volume.
   const areaBars = useMemo(() => {
     const orderKeys = ['Core', 'Utility', 'MHU'] as const;
-    const maxHrs = Math.max(
-      1,
-      ...dsSnap.areaDonuts.map((a) => a.actualHrs || a.baselineTotalHrs || 0)
-    );
     return orderKeys.map((key) => {
       const found = dsSnap.areaDonuts.find((a) => a.key === key);
-      const hrs = Math.round(found?.actualHrs ?? 0);
-      const pct = Math.round(found?.actualPct ?? 0);
-      const widthPct =
-        hrs <= 0 ? 0 : Math.max(8, Math.min(100, Math.round(safeDivide(hrs * 100, maxHrs, 10))));
-      return { key, hrs, pct, widthPct };
+      const actualHrs = Math.round(found?.actualHrs ?? 0);
+      const forecastTotalHrs = Math.max(
+        actualHrs,
+        Math.round(found?.baselineTotalHrs ?? found?.planHrs ?? 0)
+      );
+      const exactPct =
+        forecastTotalHrs > 0
+          ? Math.max(0, Math.min(100, safeDivide(actualHrs * 100, forecastTotalHrs, 1)))
+          : Math.max(0, Math.min(100, Math.round(found?.actualPct ?? 0)));
+      const pctRound = Math.round(found?.actualPct ?? exactPct);
+      const remainingHrs = Math.max(0, forecastTotalHrs - actualHrs);
+      return {
+        key,
+        displayLabel: translateAreaAny(key, lang, true),
+        actualHrs,
+        forecastTotalHrs,
+        remainingHrs,
+        exactPct,
+        pctRound,
+      };
     });
-  }, [dsSnap.areaDonuts]);
+  }, [dsSnap.areaDonuts, lang]);
 
   // S-Curve & Daily Variance points from state.dataSheetRows scoped cleanly to targetSnapDay
   const chartRows = useMemo(() => {
@@ -224,7 +259,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   const handleAddActivity = () => {
     const next: CustomReportKeyActivity = {
       id: `KA-${Date.now().toString().slice(-4)}`,
-      title: 'فعالیت کلیدی جدید',
+      title: tr('فعالیت کلیدی جدید', 'New Key Activity'),
       progressPct: 0,
     };
     patchConfig({ keyActivities: [...config.keyActivities, next] });
@@ -255,7 +290,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   const handleAddRisk = () => {
     const next: CustomReportRiskItem = {
       id: `RK-${Date.now().toString().slice(-4)}`,
-      label: 'ریسک یا گلوگاه جدید اجرایی',
+      label: tr('ریسک یا گلوگاه جدید اجرایی', 'New Execution Risk / Bottleneck'),
       sharePct: 10,
       color: '#16A34A',
     };
@@ -284,12 +319,22 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
       return { ...rk, sharePct: share };
     });
     patchConfig({ dailyRisks: normalized });
-    onNotify('درصدهای ریسک‌ها به‌صورت دقیق روی جمع ۱۰۰٪ تراز شد.');
+    onNotify(
+      tr(
+        'درصدهای ریسک‌ها به‌صورت دقیق روی جمع ۱۰۰٪ تراز شد.',
+        'Risk share percentages normalized to exactly 100%.'
+      )
+    );
   };
 
   const handleResetDefault = () => {
     onUpdateConfig(createDefaultCustomReportConfig(dsSnap.activeDateJalali || '1405/09/20'));
-    onNotify('قالب گزارش سفارشی به چیدمان استاندارد PDF بازگردانی شد.');
+    onNotify(
+      tr(
+        'قالب گزارش سفارشی به چیدمان استاندارد PDF بازگردانی شد.',
+        'Custom report template restored to standard PDF layout.'
+      )
+    );
   };
 
   const handleDownloadPdf = async () => {
@@ -301,12 +346,20 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         orientation: 'landscape',
         fitSinglePage: true,
       });
-      onNotify(`فایل PDF گزارش روزانه (${fn}) با موفقیت تولید و دانلود شد.`);
+      onNotify(
+        tr(
+          `فایل PDF گزارش روزانه (${fn}) با موفقیت تولید و دانلود شد.`,
+          `Daily report PDF (${fn}) generated and downloaded.`
+        )
+      );
     } catch (err) {
       onNotify(
         err instanceof Error
-          ? `خطا در خروجی PDF: ${err.message}`
-          : 'خطا در تولید PDF؛ می‌توانید از دکمه چاپ مرورگر استفاده کنید.'
+          ? tr(`خطا در خروجی PDF: ${err.message}`, `PDF export error: ${err.message}`)
+          : tr(
+              'خطا در تولید PDF؛ می‌توانید از دکمه چاپ مرورگر استفاده کنید.',
+              'Failed to generate PDF; please use Browser Print.'
+            )
       );
     } finally {
       setPdfLoading(false);
@@ -325,14 +378,14 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
     window.print();
   };
 
-  // --- SVG Chart Renderers matching the PDF visual design ---
+  // --- SVG Chart Renderers (Balanced Proportions & Harmonized Palette) ---
   const renderSCurveSvg = () => {
-    const w = 580;
-    const h = 248;
-    const padL = 26;
-    const padR = 18;
-    const padT = 30;
-    const padB = 56;
+    const w = 600;
+    const h = 236;
+    const padL = 34;
+    const padR = 16;
+    const padT = 22;
+    const padB = 50;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const n = Math.max(2, chartRows.length);
@@ -341,58 +394,79 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
     const yOf = (pct: number) => padT + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
 
     const planPts = chartRows.map((r, i) => `${xOf(i).toFixed(1)},${yOf(r.planPct).toFixed(1)}`).join(' ');
-    const actualPts = chartRows
-      .map((r, i) => (r.actualPct !== null ? `${xOf(i).toFixed(1)},${yOf(r.actualPct).toFixed(1)}` : null))
-      .filter(Boolean)
-      .join(' ');
+    const actualEntries = chartRows
+      .map((r, i) => (r.actualPct !== null ? { x: xOf(i), y: yOf(r.actualPct), r } : null))
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const actualPts = actualEntries.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const actualAreaPts =
+      actualEntries.length >= 2
+        ? `${actualEntries[0].x.toFixed(1)},${yOf(0).toFixed(1)} ${actualPts} ${actualEntries[
+            actualEntries.length - 1
+          ].x.toFixed(1)},${yOf(0).toFixed(1)}`
+        : '';
+
+    const accentGreen = config.accentGreenColor || '#059669';
 
     return (
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto" role="img" aria-label="نمودار S-Curve اورهال">
-        {/* Subtle horizontal reference gridlines */}
-        {[25, 50, 75, 100].map((pct) => (
-          <line
-            key={`grid-${pct}`}
-            x1={padL}
-            x2={w - padR}
-            y1={yOf(pct)}
-            y2={yOf(pct)}
-            stroke="#F1F5F9"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="w-full h-auto"
+        role="img"
+        aria-label={tr('نمودار S-Curve اورهال', 'Overhaul S-Curve Chart')}
+      >
+        {[0, 25, 50, 75, 100].map((pct) => (
+          <g key={`grid-${pct}`}>
+            <line
+              x1={padL}
+              x2={w - padR}
+              y1={yOf(pct)}
+              y2={yOf(pct)}
+              stroke={pct === 0 ? '#CBD5E1' : '#E2E8F0'}
+              strokeWidth={pct === 0 ? '1.2' : '1'}
+              strokeDasharray={pct === 0 ? undefined : '3 3'}
+            />
+            <text
+              x={padL - 5}
+              y={yOf(pct) + 3}
+              fontSize="8.5"
+              fontWeight="600"
+              fill="#64748B"
+              textAnchor="end"
+            >
+              {pct}%
+            </text>
+          </g>
         ))}
-        {/* Baseline floor */}
-        <line x1={padL} x2={w - padR} y1={yOf(0)} y2={yOf(0)} stroke="#CBD5E1" strokeWidth="1" />
 
-        {/* Overhaul Plan line (Green with square markers) */}
+        {actualAreaPts && <polygon points={actualAreaPts} fill="#0F172A" fillOpacity="0.06" />}
+
         <polyline
           fill="none"
-          stroke={config.accentGreenColor || '#00A850'}
-          strokeWidth="3"
+          stroke={accentGreen}
+          strokeWidth="2.8"
           strokeLinejoin="round"
           points={planPts}
         />
         {chartRows.map((r, i) => {
           const x = xOf(i);
           const y = yOf(r.planPct);
-          const closeToActual = r.actualPct !== null && Math.abs(r.planPct - r.actualPct) <= 4;
-          const labelY = closeToActual && r.planPct <= r.actualPct! ? y - 10 : y - 8;
+          const closeToActual = r.actualPct !== null && Math.abs(r.planPct - r.actualPct) <= 5;
+          const labelY = closeToActual && r.planPct <= r.actualPct! ? y - 11 : y - 8;
           return (
             <g key={`plan-${r.day}`}>
-              <title>{`روز ${r.day} (${r.dateJalali}) — برنامه: ${r.planPct}%`}</title>
-              <rect
-                x={x - 3}
-                y={y - 3}
-                width="6"
-                height="6"
-                fill={config.accentGreenColor || '#00A850'}
-              />
+              <title>
+                {tr(
+                  `روز ${r.day} (${r.dateJalali}) — برنامه: ${r.planPct}%`,
+                  `Day ${r.day} (${r.dateJalali}) — Plan: ${r.planPct}%`
+                )}
+              </title>
+              <rect x={x - 2.8} y={y - 2.8} width="5.6" height="5.6" rx="1" fill={accentGreen} />
               <text
                 x={x}
                 y={labelY}
-                fontSize="9"
+                fontSize="8.5"
                 fontWeight="700"
-                fill="#374151"
+                fill="#065F46"
                 stroke="#FFFFFF"
                 strokeWidth="3"
                 paintOrder="stroke"
@@ -405,28 +479,32 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           );
         })}
 
-        {/* Overhaul Actual line (Charcoal with markers) */}
         {actualPts && (
-          <polyline fill="none" stroke="#1F2937" strokeWidth="2.8" strokeLinejoin="round" points={actualPts} />
+          <polyline fill="none" stroke="#0F172A" strokeWidth="2.6" strokeLinejoin="round" points={actualPts} />
         )}
         {chartRows.map((r, i) => {
           if (r.actualPct === null) return null;
           const x = xOf(i);
           const y = yOf(r.actualPct);
-          const labelY = r.actualPct <= r.planPct ? y + 14 : y - 10;
+          const labelY = r.actualPct <= r.planPct ? y + 13 : y - 10;
           return (
             <g key={`act-${r.day}`}>
-              <title>{`روز ${r.day} (${r.dateJalali}) — واقعی: ${r.actualPct}% (انحراف: ${r.variance ?? 0}%)`}</title>
+              <title>
+                {tr(
+                  `روز ${r.day} (${r.dateJalali}) — واقعی: ${r.actualPct}% (انحراف: ${r.variance ?? 0}%)`,
+                  `Day ${r.day} (${r.dateJalali}) — Actual: ${r.actualPct}% (Var: ${r.variance ?? 0}%)`
+                )}
+              </title>
               <polygon
-                points={`${x},${y - 4.4} ${x + 4.4},${y} ${x},${y + 4.4} ${x - 4.4},${y}`}
-                fill="#1F2937"
+                points={`${x},${y - 4.2} ${x + 4.2},${y} ${x},${y + 4.2} ${x - 4.2},${y}`}
+                fill="#0F172A"
               />
               <text
                 x={x}
                 y={labelY}
-                fontSize="9.5"
+                fontSize="9"
                 fontWeight="800"
-                fill="#B91C1C"
+                fill="#DC2626"
                 stroke="#FFFFFF"
                 strokeWidth="3.2"
                 paintOrder="stroke"
@@ -439,38 +517,46 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           );
         })}
 
-        {/* Tilted Jalali X-Axis labels */}
         {chartRows.map((r, i) => {
           const x = xOf(i);
-          const y = h - 18;
+          const y = h - 16;
           return (
             <text
               key={`tick-${r.day}`}
               x={x}
               y={y}
-              fontSize="8.5"
-              fill="#4B5563"
+              fontSize="8.2"
+              fill="#64748B"
               textAnchor="end"
-              transform={`rotate(-45 ${x} ${y})`}
+              transform={`rotate(-40 ${x} ${y})`}
             >
               {r.shortTick}
             </text>
           );
         })}
 
-        {/* Inline Legend matching PDF placement */}
-        <g transform={`translate(${w - 148}, ${padT + plotH * 0.42})`}>
-          <rect x="-6" y="-5" width="144" height="40" rx="4" fill="#FFFFFF" fillOpacity="0.88" />
-          <line x1="0" y1="6" x2="22" y2="6" stroke={config.accentGreenColor || '#00A850'} strokeWidth="2.5" />
-          <rect x="8.5" y="3.5" width="5" height="5" fill={config.accentGreenColor || '#00A850'} />
-          <text x="27" y="9" fontSize="9.5" fill="#1F2937" fontWeight="600">
-            Overhaul (Plan)%
+        <g transform={`translate(${padL + 8}, ${padT + 4})`}>
+          <rect
+            x="-4"
+            y="-4"
+            width="148"
+            height="38"
+            rx="5"
+            fill="#FFFFFF"
+            fillOpacity="0.92"
+            stroke="#E2E8F0"
+            strokeWidth="1"
+          />
+          <line x1="4" y1="7" x2="24" y2="7" stroke={accentGreen} strokeWidth="2.5" />
+          <rect x="11.5" y="4.5" width="5" height="5" rx="1" fill={accentGreen} />
+          <text x="30" y="10" fontSize="9.2" fill="#0F172A" fontWeight="700">
+            {tr('برنامه مبنا (%)', 'Overhaul Plan %')}
           </text>
 
-          <line x1="0" y1="24" x2="22" y2="24" stroke="#1F2937" strokeWidth="2.5" />
-          <polygon points="11,21 14,24 11,27 8,24" fill="#1F2937" />
-          <text x="27" y="27" fontSize="9.5" fill="#1F2937" fontWeight="600">
-            Overhaul (Actual)%
+          <line x1="4" y1="23" x2="24" y2="23" stroke="#0F172A" strokeWidth="2.5" />
+          <polygon points="14,20 17,23 14,26 11,23" fill="#0F172A" />
+          <text x="30" y="26" fontSize="9.2" fill="#0F172A" fontWeight="700">
+            {tr('پیشرفت واقعی (%)', 'Overhaul Actual %')}
           </text>
         </g>
       </svg>
@@ -481,22 +567,23 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
     pct: number,
     color: string,
     label: string,
-    actualHrs: number
+    actualHrs: number,
+    planHrs: number
   ) => {
-    const totalTicks = 36;
+    const totalTicks = 32;
     const filledTicks = Math.round((Math.max(0, Math.min(100, pct)) / 100) * totalTicks);
-    const cx = 48;
-    const cy = 48;
+    const cx = 46;
+    const cy = 46;
     const rInner = 27;
-    const rOuter = 40;
+    const rOuter = 39;
 
     return (
       <div
         key={label}
-        className="flex flex-col items-center"
-        title={`${label}: ${pct}% (${actualHrs} نفرساعت)`}
+        className="flex flex-col items-center rounded-md bg-slate-50/70 border border-slate-100 py-1.5 px-1"
+        title={`${label}: ${pct}% (${actualHrs} / ${planHrs} ${tr('نفرساعت', 'hrs')})`}
       >
-        <svg width="96" height="96" viewBox="0 0 96 96">
+        <svg width="86" height="86" viewBox="0 0 92 92">
           {Array.from({ length: totalTicks }, (_, idx) => {
             const angleDeg = -90 + (idx / totalTicks) * 360;
             const rad = (angleDeg * Math.PI) / 180;
@@ -514,23 +601,26 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 y2={y2}
                 stroke={isFilled ? color : '#E2E8F0'}
                 strokeWidth="3.2"
-                strokeLinecap="butt"
+                strokeLinecap="round"
               />
             );
           })}
           <text
             x={cx}
-            y={cy + 6}
+            y={cy + 5}
             textAnchor="middle"
-            fontSize="15"
+            fontSize="14.5"
             fontWeight="800"
             fill={color}
           >
             {pct}%
           </text>
         </svg>
-        <div className="text-[12px] font-extrabold mt-0.5" style={{ color }}>
+        <div className="text-[11.5px] font-extrabold mt-0.5 text-center leading-tight" style={{ color }}>
           {label}
+        </div>
+        <div className="text-[9.5px] font-semibold text-slate-500 tabular-nums mt-0.5">
+          {formatNumberFa(actualHrs)} {tr('ساعت', 'hrs')}
         </div>
       </div>
     );
@@ -538,11 +628,11 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
   const renderDailyVarianceSvg = () => {
     const w = 560;
-    const h = 155;
-    const padL = 18;
-    const padR = 14;
-    const padT = 22;
-    const padB = 42;
+    const h = 194;
+    const padL = 22;
+    const padR = 16;
+    const padT = 24;
+    const padB = 56;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const n = Math.max(2, chartRows.length);
@@ -552,26 +642,44 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
       2,
       ...chartRows.map((r) => (r.variance !== null ? Math.abs(r.variance) : 0))
     );
-    const zeroY = padT + plotH * 0.68;
+    const zeroY = padT + plotH * 0.54;
     const scalePos = (zeroY - padT) / absMax;
     const scaleNeg = (padT + plotH - zeroY) / absMax;
+    const tickY = h - 26;
 
     return (
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto" role="img" aria-label="درصد انحراف از برنامه روزانه">
-        <line x1={padL} x2={w - padR} y1={zeroY} y2={zeroY} stroke="#D1D5DB" strokeWidth="1" />
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="w-full h-auto"
+        role="img"
+        aria-label={tr('درصد انحراف از برنامه روزانه', 'Daily Schedule Variance %')}
+      >
+        {/* Top positive / negative faint bands */}
+        <rect x={padL} y={padT} width={plotW} height={zeroY - padT} fill="#F0FDF4" fillOpacity="0.45" rx="2" />
+        <rect
+          x={padL}
+          y={zeroY}
+          width={plotW}
+          height={padT + plotH - zeroY}
+          fill="#FEF2F2"
+          fillOpacity="0.45"
+          rx="2"
+        />
+        <line x1={padL} x2={w - padR} y1={zeroY} y2={zeroY} stroke="#64748B" strokeWidth="1.2" />
+
         {chartRows.map((r, i) => {
           const cx = padL + i * colW + colW / 2;
-          const barW = Math.min(18, Math.max(8, colW * 0.62));
+          const barW = Math.min(20, Math.max(9, colW * 0.58));
           if (r.variance === null) {
             return (
               <text
                 key={`vt-${r.day}`}
                 x={cx}
-                y={h - 20}
-                fontSize="8"
-                fill="#4B5563"
+                y={tickY}
+                fontSize="8.3"
+                fill="#64748B"
                 textAnchor="end"
-                transform={`rotate(-45 ${cx} ${h - 20})`}
+                transform={`rotate(-40 ${cx} ${tickY})`}
               >
                 {r.shortTick}
               </text>
@@ -579,40 +687,48 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           }
 
           const val = r.variance;
-          const barH = val === 0 ? 1.5 : Math.max(2, Math.abs(val) * (val >= 0 ? scalePos : scaleNeg));
+          const barColor = val > 0 ? '#16A34A' : val < 0 ? '#DC2626' : '#94A3B8';
+          const textColor = val > 0 ? '#15803D' : val < 0 ? '#B91C1C' : '#475569';
+          const barH = val === 0 ? 2.5 : Math.max(4, Math.abs(val) * (val >= 0 ? scalePos : scaleNeg));
           const barY = val >= 0 ? zeroY - barH : zeroY;
+          const valLabel = val > 0 ? `+${val}%` : `${val}%`;
 
           return (
             <g key={`vb-${r.day}`}>
-              <title>{`روز ${r.day} (${r.dateJalali}) — انحراف روزانه: ${val > 0 ? `+${val}` : val}%`}</title>
+              <title>
+                {tr(
+                  `روز ${r.day} (${r.dateJalali}) — انحراف: ${valLabel}`,
+                  `Day ${r.day} (${r.dateJalali}) — Variance: ${valLabel}`
+                )}
+              </title>
               <rect
                 x={cx - barW / 2}
                 y={barY}
                 width={barW}
                 height={barH}
-                fill="#EA580C"
-                rx="1"
+                fill={barColor}
+                rx="2.5"
               />
               <text
                 x={cx}
-                y={val >= 0 ? barY - 4 : barY + barH + 10}
-                fontSize="9.5"
-                fontWeight="700"
-                fill="#1F2937"
+                y={val >= 0 ? barY - 4.5 : barY + barH + 10.5}
+                fontSize="9"
+                fontWeight="800"
+                fill={textColor}
                 stroke="#FFFFFF"
-                strokeWidth="2.6"
+                strokeWidth="2.8"
                 paintOrder="stroke"
                 textAnchor="middle"
               >
-                {val}
+                {valLabel}
               </text>
               <text
                 x={cx}
-                y={h - 20}
-                fontSize="8"
-                fill="#4B5563"
+                y={tickY}
+                fontSize="8.3"
+                fill="#64748B"
                 textAnchor="end"
-                transform={`rotate(-45 ${cx} ${h - 20})`}
+                transform={`rotate(-40 ${cx} ${tickY})`}
               >
                 {r.shortTick}
               </text>
@@ -624,61 +740,78 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   };
 
   const renderDiscVolumeSvg = () => {
-    // Visual order matching PDF: Instrumentation, Refractory, Mechanical, Electrical (left-to-right)
-    const ordered = [...disciplineCards].reverse();
-    const w = 520;
-    const h = 155;
+    const ordered = isEn ? [...disciplineCards] : [...disciplineCards].reverse();
+    const w = 540;
+    const h = 172;
     const padL = 24;
     const padR = 24;
-    const padT = 24;
-    const padB = 26;
+    const padT = 26;
+    const padB = 34;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const colW = plotW / ordered.length;
     const maxVal = Math.max(100, ...ordered.map((d) => d.actualHrs));
 
     return (
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto" role="img" aria-label="حجم کار واقعی اجرا شده به تفکیک واحدهای اجرایی">
-        <line
-          x1={padL}
-          x2={w - padR}
-          y1={padT + plotH * 0.5}
-          y2={padT + plotH * 0.5}
-          stroke="#F1F5F9"
-          strokeWidth="1"
-          strokeDasharray="3 3"
-        />
-        <line x1={padL} x2={w - padR} y1={padT + plotH} y2={padT + plotH} stroke="#CBD5E1" strokeWidth="1" />
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="w-full h-auto"
+        role="img"
+        aria-label={tr('حجم کار واقعی اجرا شده به تفکیک واحدهای اجرایی', 'Executed Man-Hours by Discipline')}
+      >
+        {[0.25, 0.5, 0.75].map((ratio) => (
+          <line
+            key={ratio}
+            x1={padL}
+            x2={w - padR}
+            y1={padT + plotH * ratio}
+            y2={padT + plotH * ratio}
+            stroke="#E2E8F0"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+        ))}
+        <line x1={padL} x2={w - padR} y1={padT + plotH} y2={padT + plotH} stroke="#CBD5E1" strokeWidth="1.2" />
         {ordered.map((d, idx) => {
           const cx = padL + idx * colW + colW / 2;
-          const barW = 54;
-          const barH = d.actualHrs > 0 ? Math.max(3, (d.actualHrs / maxVal) * plotH) : 0;
+          const barW = 52;
+          const barH = d.actualHrs > 0 ? Math.max(4, (d.actualHrs / maxVal) * plotH) : 0;
           const barY = padT + plotH - barH;
           return (
             <g key={d.key}>
-              <title>{`${d.key}: ${d.actualHrs} نفرساعت (${d.actualPct}%)`}</title>
+              <title>{`${d.displayLabel}: ${d.actualHrs} ${tr('نفرساعت', 'hrs')} (${d.actualPct}%)`}</title>
               {barH > 0 && (
-                <rect x={cx - barW / 2} y={barY} width={barW} height={barH} fill="#737373" rx="1" />
+                <rect x={cx - barW / 2} y={barY} width={barW} height={barH} fill={d.color} rx="4" />
               )}
               <text
                 x={cx}
                 y={barH > 0 ? barY - 6 : padT + plotH - 6}
                 fontSize="10.5"
-                fontWeight="700"
-                fill="#111827"
+                fontWeight="800"
+                fill="#0F172A"
                 textAnchor="middle"
               >
                 {d.actualHrs}
               </text>
               <text
                 x={cx}
-                y={h - 8}
+                y={h - 16}
                 fontSize="10.5"
                 fontWeight="700"
-                fill="#374151"
+                fill="#334155"
                 textAnchor="middle"
               >
-                {d.key}
+                {d.displayLabel}
+              </text>
+              <text
+                x={cx}
+                y={h - 4}
+                fontSize="9"
+                fontWeight="700"
+                fill={d.color}
+                textAnchor="middle"
+              >
+                {d.actualPct}%
               </text>
             </g>
           );
@@ -693,33 +826,39 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
       1,
       activeRisks.reduce((s, r) => s + r.sharePct, 0)
     );
-    const size = 190;
+    const size = 186;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 52;
-    const strokeW = 28;
+    const r = 50;
+    const strokeW = 26;
     const circ = 2 * Math.PI * r;
     let accAngle = -Math.PI / 2;
     let accLen = 0;
 
     return (
-      <svg viewBox={`0 0 ${size} ${size}`} className="w-44 h-44 mx-auto" role="img" aria-label="ریسک‌ها و مشکلات روز">
+      <svg
+        viewBox={`0 0 ${size} ${size}`}
+        className="w-44 h-44 mx-auto"
+        role="img"
+        aria-label={tr('ریسک‌ها و مشکلات روز', 'Daily Risks & Bottlenecks')}
+      >
         {activeRisks.map((risk) => {
           const frac = risk.sharePct / total;
-          const segLen = frac >= 0.999 ? circ : frac * circ;
+          const segLen = frac >= 0.999 ? circ : Math.max(0, frac * circ - 1.5);
           const offset = -accLen;
           const midAngle = accAngle + frac * Math.PI;
-          accLen += segLen;
+          accLen += frac * circ;
           accAngle += frac * 2 * Math.PI;
 
-          const labelR = r + strokeW / 2 + 17;
+          const labelR = r + strokeW / 2 + 16;
           const lx = cx + labelR * Math.cos(midAngle);
           const ly = cy + labelR * Math.sin(midAngle) + 4;
           const pctLabel = Math.round(frac * 100);
+          const riskText = translateRiskLabel(risk.label, lang);
 
           return (
             <g key={risk.id}>
-              <title>{`${risk.label}: ${pctLabel}%`}</title>
+              <title>{`${riskText}: ${pctLabel}%`}</title>
               <circle
                 cx={cx}
                 cy={cy}
@@ -735,9 +874,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 <text
                   x={lx}
                   y={ly}
-                  fontSize="11"
-                  fontWeight="700"
-                  fill="#1F2937"
+                  fontSize="10.5"
+                  fontWeight="800"
+                  fill="#1E293B"
                   textAnchor="middle"
                 >
                   {pctLabel}%
@@ -746,23 +885,39 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             </g>
           );
         })}
+        <text x={cx} y={cy - 2} textAnchor="middle" fontSize="13" fontWeight="800" fill="#0F172A">
+          100%
+        </text>
+        <text x={cx} y={cy + 11} textAnchor="middle" fontSize="8.5" fontWeight="600" fill="#64748B">
+          {tr('سهم ریسک', 'Risk Mix')}
+        </text>
       </svg>
     );
   };
 
-  // --- Individual Widget Cards ---
+  // --- Individual Widget Cards (All cards use h-full for equal row alignment) ---
+  const resolveWidgetTitle = (id: CustomReportWidgetId): string => {
+    const raw = config.widgetTitles[id];
+    if (isEn && raw === DEFAULT_WIDGET_TITLES[id]) {
+      return DEFAULT_WIDGET_TITLES_EN[id];
+    }
+    return raw;
+  };
+
   const renderWidgetById = (id: CustomReportWidgetId) => {
     if (!config.visibleWidgets[id]) return null;
-    const title = config.widgetTitles[id];
+    const title = resolveWidgetTitle(id);
 
     switch (id) {
       case 'scurve':
         return (
           <div
             key={id}
-            className="bg-white border border-slate-300 rounded-xs p-3 flex flex-col justify-between h-full"
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
           >
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-1">{title}</h3>
+            <h3 className="text-center text-[13px] font-bold text-slate-800 pb-1.5 border-b border-slate-100 mb-2">
+              {title}
+            </h3>
             <div className="flex-1 flex items-center" dir="ltr">
               {renderSCurveSvg()}
             </div>
@@ -773,12 +928,14 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         return (
           <div
             key={id}
-            className="bg-white border border-slate-300 rounded-xs p-3 flex flex-col justify-between"
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
           >
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-2">{title}</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center" dir="rtl">
+            <h3 className="text-center text-[13px] font-bold text-slate-800 pb-1.5 border-b border-slate-100 mb-2.5">
+              {title}
+            </h3>
+            <div className="flex-1 grid grid-cols-2 sm:grid-cols-4 gap-2 items-center" dir={dir}>
               {disciplineCards.map((d) =>
-                renderSegmentedGauge(d.actualPct, d.color, d.key, d.actualHrs)
+                renderSegmentedGauge(d.actualPct, d.color, d.displayLabel, d.actualHrs, d.planHrs)
               )}
             </div>
           </div>
@@ -786,42 +943,69 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
       case 'disc_volume':
         return (
-          <div key={id} className="bg-white border border-slate-300 rounded-xs p-3">
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-1">{title}</h3>
-            <div dir="ltr">{renderDiscVolumeSvg()}</div>
+          <div
+            key={id}
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
+          >
+            <h3 className="text-center text-[13px] font-bold text-slate-800 pb-1.5 border-b border-slate-100 mb-2">
+              {title}
+            </h3>
+            <div className="flex-1 flex items-center" dir="ltr">
+              {renderDiscVolumeSvg()}
+            </div>
           </div>
         );
 
       case 'daily_variance':
         return (
-          <div key={id} className="bg-white border border-slate-300 rounded-xs p-3">
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-1">{title}</h3>
-            <div dir="ltr">{renderDailyVarianceSvg()}</div>
+          <div
+            key={id}
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100 mb-2">
+              <h3 className="text-[13px] font-bold text-slate-800">{title}</h3>
+              <div className="flex items-center gap-3 text-[10px] font-semibold">
+                <span className="inline-flex items-center gap-1 text-emerald-700">
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#16A34A]" />
+                  {tr('انحراف مثبت (پیشروی)', 'Positive (+)')}
+                </span>
+                <span className="inline-flex items-center gap-1 text-rose-700">
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#DC2626]" />
+                  {tr('انحراف منفی (تاخیر)', 'Negative (-)')}
+                </span>
+              </div>
+            </div>
+            <div className="flex-1 flex items-center" dir="ltr">
+              {renderDailyVarianceSvg()}
+            </div>
           </div>
         );
 
       case 'key_activities':
         return (
-          <div key={id} className="bg-white border border-slate-300 rounded-xs p-2.5 flex flex-col">
-            <table className="w-full text-[11px] border-collapse">
+          <div
+            key={id}
+            className="bg-white border border-slate-200/90 rounded-md p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col h-full"
+          >
+            <table className="w-full h-full text-[11px] border-collapse">
               <thead>
-                <tr className="bg-[#F59E0B] text-slate-900 font-bold">
-                  <th className="py-1.5 px-2 text-center border border-slate-300 w-24">
-                    درصد پیشرفت
+                <tr className="bg-[#065F46] text-white font-bold">
+                  <th className="py-1.5 px-2 text-center border border-emerald-800/40 w-20">
+                    {tr('درصد پیشرفت', 'Progress %')}
                   </th>
-                  <th className="py-1.5 px-2 text-center border border-slate-300">{title}</th>
+                  <th className="py-1.5 px-2 text-center border border-emerald-800/40">{title}</th>
                 </tr>
               </thead>
               <tbody>
                 {resolvedActivities.map((act) => (
                   <tr key={act.id} className="hover:bg-slate-50">
                     <td
-                      className="py-1 px-2 text-center font-bold border border-slate-300 tabular-nums"
+                      className="py-1 px-2 text-center font-extrabold border border-slate-200 tabular-nums"
                       style={getActivityProgressCellStyle(act.progressPct)}
                     >
                       {act.progressPct}%
                     </td>
-                    <td className="py-1 px-2 text-center font-semibold text-slate-800 border border-slate-300">
+                    <td className="py-1 px-2 text-center font-semibold text-slate-800 border border-slate-200">
                       {act.title}
                     </td>
                   </tr>
@@ -833,17 +1017,27 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
       case 'risks_donut':
         return (
-          <div key={id} className="bg-white border border-slate-300 rounded-xs p-3 flex flex-col justify-between">
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-1">{title}</h3>
+          <div
+            key={id}
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
+          >
+            <h3 className="text-center text-[13px] font-bold text-slate-800 pb-1.5 border-b border-slate-100 mb-2">
+              {title}
+            </h3>
             <div dir="ltr">{renderRisksDonutSvg()}</div>
-            <ul className="space-y-1.5 mt-2 text-[10.5px] text-slate-700 pr-2">
+            <ul className="space-y-1.5 mt-2.5 text-[10.5px] text-slate-700 border-t border-slate-100 pt-2">
               {config.dailyRisks.map((risk) => (
-                <li key={risk.id} className="flex items-start gap-2">
-                  <span
-                    className="w-2.5 h-2.5 mt-1 shrink-0 rounded-[1px]"
-                    style={{ backgroundColor: risk.color }}
-                  />
-                  <span className="leading-snug">{risk.label}</span>
+                <li key={risk.id} className="flex items-start justify-between gap-2">
+                  <span className="flex items-start gap-1.5">
+                    <span
+                      className="w-2.5 h-2.5 mt-1 shrink-0 rounded-[2px]"
+                      style={{ backgroundColor: risk.color }}
+                    />
+                    <span className="leading-snug">{translateRiskLabel(risk.label, lang)}</span>
+                  </span>
+                  <span className="font-bold tabular-nums text-slate-600 shrink-0">
+                    {risk.sharePct}%
+                  </span>
                 </li>
               ))}
             </ul>
@@ -852,102 +1046,161 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
       case 'area_bars':
         return (
-          <div key={id} className="bg-white border border-slate-300 rounded-xs p-3 flex flex-col justify-between">
-            <h3 className="text-center text-sm font-bold text-slate-700 mb-3">{title}</h3>
-            <div className="space-y-4 flex-1 flex flex-col justify-center px-2" dir="ltr">
-              {areaBars.map((a) => (
-                <div key={a.key} className="flex items-center gap-3">
-                  <div className="w-16 text-left text-xs font-extrabold text-slate-800 shrink-0">
-                    {a.key}
-                  </div>
-                  <div className="flex-1 flex flex-col items-center">
+          <div
+            key={id}
+            data-testid="custom-report-area-bars"
+            className="bg-white border border-slate-200/90 rounded-md p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between h-full"
+          >
+            <div className="pb-1.5 border-b border-slate-100 mb-3">
+              <h3 className="text-center text-[13px] font-bold text-slate-800">{title}</h3>
+              <div className="flex flex-wrap items-center justify-center gap-3 mt-1.5 text-[9.5px] font-semibold text-slate-600">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className="w-3 h-2.5 rounded-[2px]"
+                    style={{ backgroundColor: config.accentGreenColor || '#059669' }}
+                  />
+                  {tr('بخش پر: انجام‌شده (٪)', 'Filled: Completed (%)')}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className="w-3 h-2.5 rounded-[2px] border bg-slate-50"
+                    style={{ borderColor: config.accentGreenColor || '#059669' }}
+                  />
+                  {tr('بخش خالی: کل حجم کار پیش‌بینی‌شده', 'Hollow: Total Forecasted Work')}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-4 flex-1 flex flex-col justify-center px-1" dir={dir}>
+              {areaBars.map((a) => {
+                const fillColor = config.accentGreenColor || '#059669';
+                const fillPct = Math.max(0, Math.min(100, a.exactPct));
+                return (
+                  <div key={a.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-slate-900 font-extrabold">{a.displayLabel}</span>
+                      <span className="text-slate-600 tabular-nums">
+                        <strong className="text-emerald-700">{formatNumberFa(a.actualHrs)}</strong>
+                        {' / '}
+                        <span>{formatNumberFa(a.forecastTotalHrs)}</span>{' '}
+                        <span className="text-[10px] font-medium">
+                          {tr('نفر-ساعت', 'man-hrs')}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Two-part bar: Outer hollow box = 100% forecasted volume; Inner filled green = completed % */}
                     <div
-                      className="w-full h-7 border-2 bg-white flex items-center overflow-hidden"
-                      style={{ borderColor: config.accentGreenColor || '#009E49' }}
+                      className="relative w-full h-8 rounded border-2 bg-slate-50/70 overflow-hidden flex items-center"
+                      style={{ borderColor: fillColor }}
+                      title={`${a.displayLabel}: ${a.pctRound}% (${a.actualHrs} / ${a.forecastTotalHrs} ${tr('ساعت', 'hrs')})`}
                     >
                       <div
-                        className={`h-full flex items-center justify-center text-[10px] font-bold tabular-nums ${
-                          a.hrs > 0 ? 'text-white' : 'text-slate-700'
-                        }`}
+                        data-testid={`area-bar-fill-${a.key}`}
+                        className="h-full transition-all duration-300"
                         style={{
-                          width: a.hrs > 0 ? `${Math.max(14, a.widthPct)}%` : '28px',
-                          backgroundColor:
-                            a.hrs > 0 ? config.accentGreenColor || '#009E49' : '#E2E8F0',
+                          width: `${fillPct}%`,
+                          backgroundColor: fillColor,
                         }}
-                      >
-                        {a.pct}%
+                      />
+                      {/* Always-legible progress % and remaining forecast volume overlay */}
+                      <div className="absolute inset-0 px-2 flex items-center justify-between pointer-events-none text-[10px] font-extrabold tabular-nums">
+                        <span
+                          className={`px-1.5 py-0.5 rounded ${
+                            fillPct >= 28
+                              ? 'text-white bg-black/15'
+                              : 'text-emerald-800 bg-white/90 border border-emerald-200'
+                          }`}
+                        >
+                          {a.pctRound}% {tr('انجام‌شده', 'Done')}
+                        </span>
+                        <span className="text-[9.5px] font-semibold text-slate-600 bg-white/85 px-1.5 py-0.5 rounded">
+                          {tr(`باقیمانده: ${formatNumberFa(a.remainingHrs)}`, `Rem: ${formatNumberFa(a.remainingHrs)}`)}
+                        </span>
                       </div>
                     </div>
-                    <div className="text-[11px] font-bold text-slate-800 mt-1 tabular-nums">
-                      {a.hrs}
-                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         );
     }
   };
 
-  const renderTopKpiStrip = () => (
-    <div className="grid grid-cols-3 gap-2" dir="rtl">
-      {/* Right KPI: Cumulative Work */}
-      <div
-        className="rounded-xs p-2.5 text-white flex flex-col items-center justify-center text-center min-h-[76px]"
-        style={{ backgroundColor: config.headerBgColor || '#009E49' }}
-      >
-        <div className="text-xs font-semibold opacity-95">کار انجام شده تجمعی</div>
-        <div className="text-xl font-extrabold mt-1 tabular-nums">
-          {toPersianDigits(cumulativeHours)} <span className="text-sm font-bold">نفرساعت</span>
-        </div>
-      </div>
-
-      {/* Center KPI: Overall % */}
-      <div
-        className="rounded-xs p-2.5 text-white flex flex-col items-center justify-center text-center min-h-[76px]"
-        style={{ backgroundColor: config.headerBgColor || '#009E49' }}
-      >
-        <div className="text-xs font-semibold opacity-95">درصد پیشرفت کل</div>
-        <div className="text-2xl font-extrabold mt-1 tabular-nums">{overallPct}%</div>
-      </div>
-
-      {/* Left KPI: Site Temp & Sun Icon */}
-      <div
-        className="rounded-xs px-3 py-2 text-white flex items-center justify-between gap-2 min-h-[76px]"
-        style={{ backgroundColor: config.headerBgColor || '#009E49' }}
-        dir="ltr"
-      >
-        <div className="space-y-1 text-sm font-extrabold tabular-nums">
-          <div className="flex items-center gap-1.5">
-            <span>{tempMax} °C</span>
-            <span className="text-rose-500 font-black">↑</span>
+  const renderTopKpiStrip = () => {
+    const kpiBg = config.headerBgColor || '#047857';
+    return (
+      <div className="grid grid-cols-3 gap-2.5" dir={dir}>
+        {/* KPI 1: Cumulative Work */}
+        <div
+          className="rounded-md p-2.5 text-white flex flex-col items-center justify-center text-center min-h-[78px] shadow-xs"
+          style={{ backgroundColor: kpiBg }}
+        >
+          <div className="text-[11px] font-semibold opacity-95">
+            {tr('کار انجام شده تجمعی', 'Cumulative Work Done')}
           </div>
-          <div className="flex items-center gap-1.5">
-            <span>{tempMin} °C</span>
-            <span className="text-sky-300 font-black">↓</span>
+          <div className="text-lg sm:text-xl font-extrabold mt-1 tabular-nums">
+            {formatNumberFa(cumulativeHours)}{' '}
+            <span className="text-xs sm:text-sm font-bold">{tr('نفرساعت', 'man-hrs')}</span>
           </div>
         </div>
-        <svg width="42" height="42" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
-          <defs>
-            <radialGradient id="nghscoSun" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#FEF08A" />
-              <stop offset="60%" stopColor="#FACC15" />
-              <stop offset="100%" stopColor="#EA580C" stopOpacity="0" />
-            </radialGradient>
-          </defs>
-          <circle cx="24" cy="24" r="22" fill="url(#nghscoSun)" opacity="0.65" />
-          <circle cx="24" cy="24" r="12" fill="#FACC15" />
-        </svg>
+
+        {/* KPI 2: Overall % */}
+        <div
+          className="rounded-md p-2.5 text-white flex flex-col items-center justify-center text-center min-h-[78px] shadow-xs"
+          style={{ backgroundColor: kpiBg }}
+        >
+          <div className="text-[11px] font-semibold opacity-95">
+            {tr('درصد پیشرفت کل', 'Overall Progress')}
+          </div>
+          <div className="text-2xl font-extrabold mt-1 tabular-nums">{overallPct}%</div>
+        </div>
+
+        {/* KPI 3: Site Temp & Sun Icon */}
+        <div
+          className="rounded-md px-3 py-2 text-white flex items-center justify-between gap-2 min-h-[78px] shadow-xs"
+          style={{ backgroundColor: kpiBg }}
+          dir="ltr"
+        >
+          <div className="space-y-1 text-xs sm:text-sm font-extrabold tabular-nums">
+            <div className="flex items-center gap-1.5">
+              <span>{tempMax} °C</span>
+              <span className="text-rose-200 font-black">↑</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span>{tempMin} °C</span>
+              <span className="text-sky-200 font-black">↓</span>
+            </div>
+          </div>
+          <svg width="40" height="40" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+            <defs>
+              <radialGradient id="nghscoSun" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#FEF08A" />
+                <stop offset="60%" stopColor="#FACC15" />
+                <stop offset="100%" stopColor="#EA580C" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx="24" cy="24" r="22" fill="url(#nghscoSun)" opacity="0.65" />
+            <circle cx="24" cy="24" r="12" fill="#FACC15" />
+          </svg>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
+
+  const resolvedReportTitle =
+    isEn && config.reportTitle === 'گزارش روزانه تعمیرات اساسی ۱۴۰۵'
+      ? 'Daily Major Overhaul Executive Report (1405)'
+      : config.reportTitle;
+  const resolvedDateLabel =
+    isEn && config.dateLabel === 'گزارش روز' ? 'Report Date' : config.dateLabel;
 
   const isDefaultOrder =
-    config.widgetOrder.join(',') ===
-      'scurve,disc_gauges,daily_variance,disc_volume,area_bars,risks_donut,key_activities' &&
-    config.visibleWidgets.scurve &&
-    config.visibleWidgets.disc_gauges;
+    config.widgetOrder.length === DEFAULT_WIDGET_ORDER.length &&
+    DEFAULT_WIDGET_ORDER.every(
+      (id, idx) => config.widgetOrder[idx] === id && config.visibleWidgets[id]
+    );
 
   return (
     <div className="space-y-5">
@@ -955,14 +1208,26 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
       <section className="no-print rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            داشبورد گزارش روزانه سفارشی (منطبق با قالب استاندارد PDF)
+            {tr(
+              'داشبورد گزارش روزانه سفارشی (منطبق با قالب استاندارد PDF)',
+              'Custom Daily Executive Report (Standard PDF Layout)'
+            )}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            حالت فعلی:{' '}
+            {tr('حالت فعلی:', 'Active Mode:')}{' '}
             <strong className="text-emerald-700 dark:text-emerald-400">
-              {isLive ? 'همگام‌سازی زنده با داده‌های XML و شیت Data' : 'مقادیر سفارشی دستی'}
+              {isLive
+                ? tr(
+                    'همگام‌سازی زنده با داده‌های XML و شیت Data',
+                    'Live Sync with MSP XML & Data Sheet'
+                  )
+                : tr('مقادیر سفارشی دستی', 'Manual Custom Override')}
             </strong>{' '}
-            · قابلیت ویرایش متن‌ها، تغییر ترتیب/نمایش باکس‌ها، اتصال فعالیت‌ها به MSP و خروجی A4 PDF
+            ·{' '}
+            {tr(
+              'قابلیت ویرایش متن‌ها، تغییر ترتیب/نمایش باکس‌ها، اتصال فعالیت‌ها به MSP و خروجی A4 PDF',
+              'Editable titles, reorderable widgets, live MSP task links & A4 landscape PDF export'
+            )}
           </p>
         </div>
 
@@ -977,7 +1242,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              داده‌های زنده پروژه
+              {tr('داده‌های زنده پروژه', 'Live Project Data')}
             </button>
             <button
               type="button"
@@ -988,7 +1253,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              ویرایش عددی دستی
+              {tr('ویرایش عددی دستی', 'Manual Override')}
             </button>
           </div>
 
@@ -999,7 +1264,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5" />
-              بارگذاری XML جدید MSP
+              {tr('بارگذاری XML جدید MSP', 'Import MSP XML')}
             </button>
           )}
 
@@ -1009,7 +1274,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 cursor-pointer whitespace-nowrap"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            {showEditor ? 'بستن پنل سفارشی‌سازی' : 'سفارشی‌سازی و ویرایش گزارش'}
+            {showEditor
+              ? tr('بستن پنل سفارشی‌سازی', 'Close Customizer')
+              : tr('سفارشی‌سازی و ویرایش گزارش', 'Customize Report')}
           </button>
 
           <button
@@ -1023,7 +1290,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             ) : (
               <FileDown className="w-3.5 h-3.5" />
             )}
-            {pdfLoading ? 'در حال تولید PDF...' : 'دانلود PDF (A4 افقی)'}
+            {pdfLoading
+              ? tr('در حال تولید PDF...', 'Generating PDF...')
+              : tr('دانلود PDF (A4 افقی)', 'Download PDF (A4 Landscape)')}
           </button>
 
           <button
@@ -1032,7 +1301,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5" />
-            چاپ
+            {tr('چاپ', 'Print')}
           </button>
         </div>
       </section>
@@ -1044,10 +1313,10 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'general', label: '۱. سربرگ، رنگ و اعداد کلان' },
-                  { id: 'widgets', label: '۲. چیدمان و تغییر باکس‌ها' },
-                  { id: 'activities', label: '۳. فعالیت‌های کلیدی (اتصال MSP)' },
-                  { id: 'risks', label: '۴. ریسک‌ها و مشکلات روز' },
+                  { id: 'general', label: tr('۱. سربرگ، رنگ و اعداد کلان', '1. Header, Colors & KPIs') },
+                  { id: 'widgets', label: tr('۲. چیدمان و تغییر باکس‌ها', '2. Layout & Widgets') },
+                  { id: 'activities', label: tr('۳. فعالیت‌های کلیدی (اتصال MSP)', '3. Key Activities (MSP Sync)') },
+                  { id: 'risks', label: tr('۴. ریسک‌ها و مشکلات روز', '4. Daily Risks & Bottlenecks') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -1071,14 +1340,16 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
               className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              بازنشانی به قالب پیش‌فرض PDF
+              {tr('بازنشانی به قالب پیش‌فرض PDF', 'Reset to Default PDF Layout')}
             </button>
           </div>
 
           {editorTab === 'general' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div className="sm:col-span-2">
-                <label className="block font-semibold mb-1">عنوان اصلی سربرگ گزارش</label>
+                <label className="block font-semibold mb-1">
+                  {tr('عنوان اصلی سربرگ گزارش', 'Main Report Banner Title')}
+                </label>
                 <input
                   type="text"
                   value={config.reportTitle}
@@ -1087,7 +1358,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">برچسب تاریخ (سمت چپ)</label>
+                <label className="block font-semibold mb-1">
+                  {tr('برچسب تاریخ', 'Date Caption')}
+                </label>
                 <input
                   type="text"
                   value={config.dateLabel}
@@ -1096,7 +1369,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">تاریخ گزارش (در حالت دستی)</label>
+                <label className="block font-semibold mb-1">
+                  {tr('تاریخ گزارش (در حالت دستی)', 'Report Date (Manual Mode)')}
+                </label>
                 <input
                   type="text"
                   value={config.reportDateText}
@@ -1105,7 +1380,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">رنگ سربرگ و باکس‌های KPI</label>
+                <label className="block font-semibold mb-1">
+                  {tr('رنگ سربرگ و باکس‌های KPI', 'Header & KPI Card Color')}
+                </label>
                 <input
                   type="color"
                   value={config.headerBgColor}
@@ -1114,7 +1391,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">رنگ نمودار برنامه و نواحی</label>
+                <label className="block font-semibold mb-1">
+                  {tr('رنگ نمودار برنامه و نواحی', 'Plan & Area Bar Accent')}
+                </label>
                 <input
                   type="color"
                   value={config.accentGreenColor}
@@ -1126,7 +1405,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
               {!isLive && (
                 <>
                   <div>
-                    <label className="block font-semibold mb-1">درصد پیشرفت کل دستی (%)</label>
+                    <label className="block font-semibold mb-1">
+                      {tr('درصد پیشرفت کل دستی (%)', 'Manual Overall Progress (%)')}
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -1139,7 +1420,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">کار انجام‌شده تجمعی دستی (ساعت)</label>
+                    <label className="block font-semibold mb-1">
+                      {tr('کار انجام‌شده تجمعی دستی (ساعت)', 'Manual Cumulative Man-Hours')}
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -1151,7 +1434,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">حداکثر دما دستی (°C)</label>
+                    <label className="block font-semibold mb-1">
+                      {tr('حداکثر دما دستی (°C)', 'Manual Max Temp (°C)')}
+                    </label>
                     <input
                       type="number"
                       value={config.manualTempMax}
@@ -1160,7 +1445,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">حداقل دما دستی (°C)</label>
+                    <label className="block font-semibold mb-1">
+                      {tr('حداقل دما دستی (°C)', 'Manual Min Temp (°C)')}
+                    </label>
                     <input
                       type="number"
                       value={config.manualTempMin}
@@ -1176,7 +1463,10 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           {editorTab === 'widgets' && (
             <div className="space-y-2 text-xs">
               <p className="text-slate-500 dark:text-slate-400 mb-2">
-                می‌توانید هر باکس را فعال/غیرفعال کنید، عنوان آن را ویرایش کنید یا جایگاه باکس‌ها را جابه‌جا نمایید:
+                {tr(
+                  'می‌توانید هر باکس را فعال/غیرفعال کنید، عنوان آن را ویرایش کنید یا جایگاه باکس‌ها را جابه‌جا نمایید:',
+                  'Enable/disable widgets, rename card titles, or reorder widgets on the report sheet:'
+                )}
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {config.widgetOrder.map((wId, idx) => (
@@ -1188,7 +1478,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                       type="checkbox"
                       checked={config.visibleWidgets[wId]}
                       onChange={() => handleToggleWidget(wId)}
-                      aria-label={`نمایش ${config.widgetTitles[wId]}`}
+                      aria-label={tr(`نمایش ${config.widgetTitles[wId]}`, `Toggle ${resolveWidgetTitle(wId)}`)}
                       className="rounded border-slate-300"
                     />
                     <input
@@ -1201,7 +1491,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                       type="button"
                       disabled={idx === 0}
                       onClick={() => handleMoveWidget(wId, -1)}
-                      aria-label="انتقال به بالا"
+                      aria-label={tr('انتقال به بالا', 'Move Up')}
                       className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
@@ -1210,7 +1500,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                       type="button"
                       disabled={idx === config.widgetOrder.length - 1}
                       onClick={() => handleMoveWidget(wId, 1)}
-                      aria-label="انتقال به پایین"
+                      aria-label={tr('انتقال به پایین', 'Move Down')}
                       className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
@@ -1225,17 +1515,26 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
             <div className="space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-slate-500 dark:text-slate-400">
-                  درصد پیشرفت هر فعالیت کلیدی را مستقیم وارد کنید یا با جستجو به یکی از {toPersianDigits(state.tasks.length)} فعالیت MSP متصل نمایید:
+                  {tr(
+                    `درصد پیشرفت هر فعالیت کلیدی را مستقیم وارد کنید یا با جستجو به یکی از ${toPersianDigits(state.tasks.length)} فعالیت MSP متصل نمایید:`,
+                    `Enter activity progress manually or link directly to one of ${state.tasks.length} MSP activities:`
+                  )}
                 </span>
                 <div className="flex items-center gap-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search
+                      className={`w-3.5 h-3.5 text-slate-400 absolute ${
+                        isEn ? 'left-2.5' : 'right-2.5'
+                      } top-1/2 -translate-y-1/2 pointer-events-none`}
+                    />
                     <input
                       type="search"
                       value={taskSearchQuery}
                       onChange={(e) => setTaskSearchQuery(e.target.value)}
-                      placeholder="جستجو در فعالیت‌های MSP..."
-                      className="w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pr-8 pl-2.5 py-1.5 text-[11px]"
+                      placeholder={tr('جستجو در فعالیت‌های MSP...', 'Search MSP tasks...')}
+                      className={`w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 ${
+                        isEn ? 'pl-8 pr-2.5' : 'pr-8 pl-2.5'
+                      } py-1.5 text-[11px]`}
                     />
                   </div>
                   <button
@@ -1244,7 +1543,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                     className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    افزودن فعالیت کلیدی
+                    {tr('افزودن فعالیت کلیدی', 'Add Key Activity')}
                   </button>
                 </div>
               </div>
@@ -1295,7 +1594,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                           }}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-[11px]"
                         >
-                          <option value="">— مقدار دستی —</option>
+                          <option value="">{tr('— مقدار دستی —', '— Manual Value —')}</option>
                           {selectTasks.map((t) => (
                             <option key={t.id} value={t.id}>
                               [{t.wbs}] {t.taskName.slice(0, 32)} ({Math.round(t.percentComplete)}%)
@@ -1308,6 +1607,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                           type="button"
                           disabled={idx === 0}
                           onClick={() => handleMoveActivity(act.id, -1)}
+                          aria-label={tr('انتقال به بالا', 'Move Up')}
                           className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
@@ -1316,6 +1616,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                           type="button"
                           disabled={idx === config.keyActivities.length - 1}
                           onClick={() => handleMoveActivity(act.id, 1)}
+                          aria-label={tr('انتقال به پایین', 'Move Down')}
                           className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
@@ -1323,6 +1624,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteActivity(act.id)}
+                          aria-label={tr('حذف فعالیت', 'Delete Activity')}
                           className="p-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1340,7 +1642,10 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="text-slate-500 dark:text-slate-400">
-                    ویرایش موارد نمودار دایره‌ای «ریسک‌ها و مشکلات روز»:
+                    {tr(
+                      'ویرایش موارد نمودار دایره‌ای «ریسک‌ها و مشکلات روز»:',
+                      'Edit items in the Daily Risks & Bottlenecks donut chart:'
+                    )}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded font-bold tabular-nums ${
@@ -1349,7 +1654,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                         : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
                     }`}
                   >
-                    جمع کل: {toPersianDigits(riskSumPct)}٪
+                    {tr(`جمع کل: ${toPersianDigits(riskSumPct)}٪`, `Total: ${riskSumPct}%`)}
                   </span>
                   {riskSumPct !== 100 && riskSumPct > 0 && (
                     <button
@@ -1357,7 +1662,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                       onClick={handleNormalizeRisks}
                       className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
                     >
-                      تراز به ۱۰۰٪
+                      {tr('تراز به ۱۰۰٪', 'Normalize to 100%')}
                     </button>
                   )}
                 </div>
@@ -1367,7 +1672,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                   className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  افزودن ریسک
+                  {tr('افزودن ریسک', 'Add Risk')}
                 </button>
               </div>
               <div className="space-y-2">
@@ -1406,6 +1711,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteRisk(rk.id)}
+                      aria-label={tr('حذف ریسک', 'Delete Risk')}
                       className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1418,61 +1724,63 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         </section>
       )}
 
-      {/* A4 Landscape Executive Daily Report Sheet (Always crisp Light Canvas matching attached PDF) */}
+      {/* A4 Landscape Executive Daily Report Sheet (Crisp Light Canvas for Executive PDF) */}
       <article
         ref={sheetRef}
-        dir="rtl"
-        className="print-sheet bg-[#F1F3F5] text-slate-900 border border-slate-300 rounded-md p-2.5 shadow-sm max-w-[1280px] mx-auto space-y-2.5 overflow-hidden"
+        dir={dir}
+        className="print-sheet bg-[#F8FAFC] text-slate-900 border border-slate-200/90 rounded-lg p-3.5 shadow-sm max-w-[1320px] mx-auto space-y-3 overflow-hidden"
       >
-        {/* Top Green Executive Banner */}
+        {/* Top Executive Banner */}
         <header
-          className="text-white px-3 sm:px-4 py-2 rounded-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4"
-          style={{ backgroundColor: config.headerBgColor || '#009E49' }}
+          className="text-white px-4 py-2.5 rounded-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 shadow-xs"
+          style={{ backgroundColor: config.headerBgColor || '#047857' }}
         >
-          {/* Right Brand Logo + NGHSCO */}
+          {/* Brand Logo + NGHSCO */}
           <div className="flex items-center gap-2.5 shrink-0 order-1">
-            <BrandLogo imgClassName="h-8 sm:h-10 w-auto object-contain" framed />
+            <BrandLogo imgClassName="h-9 sm:h-10 w-auto object-contain" framed />
             <div className="leading-tight">
-              <div className="text-xs sm:text-sm font-extrabold tracking-tight">مجتمع فولاد غدیر نی‌ریز</div>
-              <div className="text-[8px] sm:text-[8.5px] font-medium tracking-wider opacity-90" dir="ltr">
+              <div className="text-xs sm:text-sm font-extrabold tracking-tight">
+                {tr('مجتمع فولاد غدیر نی‌ریز', 'NGHSCO Steel Complex')}
+              </div>
+              <div className="text-[8.5px] font-medium tracking-wider opacity-90" dir="ltr">
                 NEYRIZ GHADIR STEEL COMPLEX
               </div>
             </div>
           </div>
 
           {/* Center Title */}
-          <h1 className="text-base sm:text-2xl font-extrabold text-center tracking-tight order-3 sm:order-2 w-full sm:w-auto">
-            {config.reportTitle}
+          <h1 className="text-base sm:text-xl font-extrabold text-center tracking-tight order-3 sm:order-2 w-full sm:w-auto">
+            {resolvedReportTitle}
           </h1>
 
-          {/* Left Date Block */}
-          <div className="text-center shrink-0 leading-snug order-2 sm:order-3">
-            <div className="text-[11px] sm:text-sm font-bold">{config.dateLabel}</div>
-            <div className="text-xs sm:text-base font-extrabold tabular-nums">
-              {toPersianDigits(headerDateText)}
+          {/* Date Block */}
+          <div className="text-center shrink-0 leading-snug order-2 sm:order-3 bg-white/15 rounded-md px-3 py-1">
+            <div className="text-[10.5px] font-semibold opacity-95">{resolvedDateLabel}</div>
+            <div className="text-xs sm:text-sm font-extrabold tabular-nums">
+              {isEn ? headerDateText : toPersianDigits(headerDateText)}
             </div>
           </div>
         </header>
 
         {isDefaultOrder ? (
           <>
-            {/* ROW 1: Right = 3 Green KPIs + 4 Discipline Segmented Rings | Left = S-Curve */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
-              <div className="lg:col-span-6 flex flex-col gap-2.5">
+            {/* ROW 1: 3 Top KPIs + 4 Discipline Gauges | S-Curve */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+              <div className="lg:col-span-6 flex flex-col gap-3">
                 {renderTopKpiStrip()}
                 <div className="flex-1">{renderWidgetById('disc_gauges')}</div>
               </div>
               <div className="lg:col-span-6">{renderWidgetById('scurve')}</div>
             </div>
 
-            {/* ROW 2: Right = Executed Volume Bar Chart | Left = Daily Variance Bar Chart */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+            {/* ROW 2: Executed Volume by Discipline | Daily Variance (Red/Green) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
               <div className="lg:col-span-6">{renderWidgetById('disc_volume')}</div>
               <div className="lg:col-span-6">{renderWidgetById('daily_variance')}</div>
             </div>
 
-            {/* ROW 3: Right = Key Activities Table | Center = Daily Risks Donut | Left = Area Man-Hours */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
+            {/* ROW 3: Key Activities Table | Daily Risks Donut | Area Two-Part Man-Hours */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
               <div className="lg:col-span-4">{renderWidgetById('key_activities')}</div>
               <div className="lg:col-span-4">{renderWidgetById('risks_donut')}</div>
               <div className="lg:col-span-4">{renderWidgetById('area_bars')}</div>
@@ -1480,9 +1788,9 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           </>
         ) : (
           /* Dynamic Customizable Grid when user reorders or hides/swaps widgets */
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {renderTopKpiStrip()}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
               {config.widgetOrder
                 .filter((id) => config.visibleWidgets[id])
                 .map((id) => {
@@ -1501,8 +1809,13 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         )}
 
         {/* Slim Executive Document Attribution & Signature Footer */}
-        <footer className="pt-1 border-t border-slate-300/80 flex items-center justify-between gap-2 text-[9px] text-slate-500">
-          <span>مجتمع فولاد غدیر نی‌ریز (NGHSCO) · واحد برنامه‌ریزی و کنترل پروژه اورهال PERED</span>
+        <footer className="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2 text-[9.5px] text-slate-500">
+          <span>
+            {tr(
+              'مجتمع فولاد غدیر نی‌ریز (NGHSCO) · واحد برنامه‌ریزی و کنترل پروژه اورهال PERED',
+              'NGHSCO · PERED Overhaul Planning & Project Control Office'
+            )}
+          </span>
           <span className="inline-flex items-center gap-1.5">
             <span dir="ltr" className="font-semibold text-slate-600">Masoud A.</span>
             <DigitalSignatureMark size={15} variant="light-bg" />
