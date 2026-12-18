@@ -573,9 +573,9 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
             </div>
           </div>
 
-          {/* Visual Row 1: 4 Discipline Donut Rings + Coordination Flowchart Strip */}
+          {/* Visual Row 1: 4 Discipline Donut Rings */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 print-break-avoid">
-            <div className="md:col-span-7 p-2.5 rounded-lg border border-slate-200">
+            <div className="md:col-span-12 p-2.5 rounded-lg border border-slate-200">
               <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-800 mb-2">
                 <span>
                   {tr(
@@ -622,42 +622,6 @@ export const PrintExportStudio: React.FC<PrintExportStudioProps> = ({
                     </div>
                   );
                 })}
-              </div>
-            </div>
-
-            <div className="md:col-span-5 p-2.5 rounded-lg border border-slate-200 flex flex-col justify-between">
-              <div className="text-[10.5px] font-bold text-slate-800 mb-1.5">
-                {tr(
-                  'گیت‌های تحویل بین‌واحدی PERED (آمادگی مکانیکال MC)',
-                  'PERED Inter-Unit Handoff Gates (Mechanical Completion)'
-                )}
-              </div>
-              <div className={`grid grid-cols-3 gap-1.5 ${isEn ? 'text-left' : 'text-right'}`}>
-                {state.coordinationStages.slice(0, 6).map((st) => (
-                  <div key={st.id} className="p-1.5 rounded border border-slate-200 bg-slate-50">
-                    <div className="flex items-center justify-between text-[9px] font-bold text-slate-800">
-                      <span className="truncate">{toPersianDigits(st.order)}. {st.shortTitle}</span>
-                      <span className="tabular-nums text-blue-700">{formatPercentFa(st.progressPct, 0)}</span>
-                    </div>
-                    <div className="mt-1 h-1 w-full bg-slate-200 rounded-full overflow-hidden">
-                      <div
-                        className="h-full"
-                        style={{
-                          width: `${Math.min(100, st.progressPct)}%`,
-                          backgroundColor:
-                            st.status === 'completed'
-                              ? '#059669'
-                              : st.status === 'at_risk'
-                              ? '#E11D48'
-                              : '#2563EB',
-                        }}
-                      />
-                    </div>
-                    <div className="mt-0.5 text-[8.5px] text-slate-500 truncate">
-                      {st.handoffTo}
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
           </div>

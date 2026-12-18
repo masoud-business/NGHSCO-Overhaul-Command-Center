@@ -55,6 +55,9 @@ const MSP_FIELD_LABEL_EN: Record<string, string> = {
 const ATTACHED_BASELINE_XML_PATH =
   '/assets/aistudio/Overhaul_1405_09_21_1a9dfeb0.xml';
 const ATTACHED_BASELINE_XML_NAME = 'Overhaul_1405_09_21.xml';
+const ATTACHED_DAY8_XML_PATH =
+  '/assets/aistudio/Overhaul_1405_09_26_bcd5b93d.xml';
+const ATTACHED_DAY8_XML_NAME = 'Overhaul_1405_09_26.xml';
 
 export type MspWizardMode = 'daily_sync' | 'fresh_baseline';
 
@@ -236,6 +239,27 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
       applyPreviewAndMeta(parsed);
     } catch {
       applyPreviewAndMeta(buildBundledXmlFallbackPreview());
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLoadAttachedDay8Xml = async () => {
+    setErrorMsg('');
+    setLoading(true);
+    try {
+      const res = await fetch(ATTACHED_DAY8_XML_PATH);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const xmlText = await res.text();
+      const parsed = parseMspXmlText(xmlText, ATTACHED_DAY8_XML_NAME);
+      applyPreviewAndMeta(parsed);
+    } catch {
+      setErrorMsg(
+        tr(
+          'بارگذاری فایل XML روز ۲۵ آذر با خطا مواجه شد.',
+          'Failed to load Day 8 (1405/09/25) XML file.'
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -589,11 +613,20 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                   <button
                     type="button"
                     disabled={loading}
+                    onClick={() => void handleLoadAttachedDay8Xml()}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-teal-700 hover:bg-teal-800 text-white cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                    {tr('بارگذاری فایل XML روز ۲۵ آذر (۲۹,۶۷۸ ساعت)', 'Load Day 8 XML (1405/09/25 · 29,678 hrs)')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
                     onClick={() => void handleLoadAttachedBaselineXml()}
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
                   >
                     <Rocket className="w-4 h-4" aria-hidden="true" />
-                    {tr('بارگذاری فوری فایل XML پیوست (۱,۵۶۳ فعالیت)', 'Load Attached XML Baseline (1,563 Tasks)')}
+                    {tr('بارگذاری XML روز اول (۱۴۰۵/۰۹/۲۱)', 'Load Day 3 XML (1405/09/21)')}
                   </button>
                   <button
                     type="button"
@@ -694,6 +727,14 @@ export const MspImportModal: React.FC<MspImportModalProps> = ({
                         {formatNumberFa(preview.projectMeta.totalBaselineHours ?? 0)} /{' '}
                         {formatNumberFa(preview.projectMeta.totalActualHours ?? 0)} {tr('ساعت', 'hrs')}
                       </div>
+                      {(preview.projectMeta.deactivatedCount ?? 0) > 0 && (
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          {tr(
+                            `${formatNumberFa(preview.projectMeta.deactivatedCount ?? 0)} فعالیت غیرفعال (Deactivated) کسر شد`,
+                            `${formatNumberFa(preview.projectMeta.deactivatedCount ?? 0)} deactivated tasks excluded`
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-blue-100 dark:border-blue-900/50 px-2.5 py-2">
                       <div className="text-slate-500 dark:text-slate-400">

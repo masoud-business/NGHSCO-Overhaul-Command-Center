@@ -83,6 +83,11 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
     [state, filters]
   );
 
+  const totalBaselineHours = useMemo(
+    () => Math.round(state.tasks.reduce((sum, t) => sum + Math.max(0, t.baselineWork), 0)),
+    [state.tasks]
+  );
+
   const resourceChartData = useMemo(
     () =>
       resourceMetrics.slice(0, 10).map((r) => ({
@@ -176,6 +181,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
         fileName: `NGHSCO_Analytics_Charts_Gallery_Day${filters.reportDay}.pdf`,
         orientation: 'portrait',
         fitSinglePage: false,
+        avoidBreakSelector: '[data-pdf-block]',
       });
       onNotify(
         tr(
@@ -270,7 +276,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
         {showProgress && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Chart 1: Executive S-Curve */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <div className="mb-3">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {tr(
@@ -354,6 +360,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
 
             {/* Chart 2 (Distinct): Schedule Performance Index (SPI) & Cumulative Gap */}
             <section
+              data-pdf-block
               data-testid="gallery-chart-spi"
               className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
             >
@@ -438,7 +445,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
         {showShare && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Chart 3: 4 Discipline Progress Donuts */}
-            <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {tr('۳. نمودارهای دونات پیشرفت ۴ گرایش تخصصی', '3. Discipline Execution Donuts')}
               </h3>
@@ -500,7 +507,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             {(() => {
               const hasAreaActuals = dsSnap.areaPie.some((s) => s.actualHrs > 0);
               return (
-                <section className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+                <section data-pdf-block className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                       {tr('۴. سهم وزنی نواحی کارخانه (Pie Chart)', '4. Plant Area Workload Share')}
@@ -557,7 +564,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             })()}
 
             {/* Chart 5: 7-Axis Radar Performance Comparison */}
-            <section className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+            <section data-pdf-block className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {tr('۵. رادار ۷ محوره توازن پیشرفت', '5. 7-Axis Progress Balance Radar')}
@@ -604,7 +611,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
         {showVariance && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Chart 6: Horizontal Diverging Man-Hours Variance */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {tr(
                   '۶. نمودار واگرایی انحراف نفر-ساعت (واقعی منهای برنامه)',
@@ -653,7 +660,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             </section>
 
             {/* Chart 7: Daily Burn Rate (Actual vs Planned Man-Hours) */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {tr(
                   '۷. نرخ مصرف روزانه نفر-ساعت (Daily Burn Rate)',
@@ -694,7 +701,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             </section>
 
             {/* Chart 8: Pareto 80/20 Delay Causes */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {tr(
                   '۸. نمودار پارتو علل تاخیر (قانون ۸۰/۲۰)',
@@ -769,7 +776,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             </section>
 
             {/* Chart 9: Manpower Headcount vs Productivity */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+            <section data-pdf-block className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {tr(
                   '۹. روند نیروی انسانی حاضر (پیمانکاری/سازمانی) و بهره‌وری نفر-ساعت',
@@ -854,7 +861,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             data-testid="resource-analytics-section"
             className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div data-pdf-block className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Users2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -867,8 +874,8 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   {tr(
-                    `تفکیک دقیق ${toPersianDigits(resourceMetrics.length)} منبع/پیمانکار تخصیص‌یافته در برنامه زمان‌بندی MSP (مبنای ۳۰٬۲۹۶ نفر-ساعت کل پروژه)`,
-                    `Breakdown of ${resourceMetrics.length} assigned MSP resources and execution groups across all filtered tasks`
+                    `تفکیک دقیق ${toPersianDigits(resourceMetrics.length)} منبع/پیمانکار تخصیص‌یافته در برنامه زمان‌بندی MSP (مبنای ${formatNumberFa(totalBaselineHours)} نفر-ساعت کل پروژه)`,
+                    `Breakdown of ${resourceMetrics.length} assigned MSP resources and execution groups across ${formatNumberFa(totalBaselineHours)} total man-hours`
                   )}
                 </p>
               </div>
@@ -890,7 +897,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 {/* Horizontal Grouped Bar Chart: Top 10 Resources Baseline vs Actual Man-Hours */}
-                <div className="xl:col-span-6 h-[330px] w-full" data-testid="resource-name-chart" dir="ltr">
+                <div data-pdf-block className="xl:col-span-6 h-[330px] w-full" data-testid="resource-name-chart" dir="ltr">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={160}>
                     <BarChart
                       data={resourceChartData}
@@ -928,7 +935,7 @@ export const AnalyticsChartsGallery: React.FC<AnalyticsChartsGalleryProps> = ({
                 </div>
 
                 {/* Full Resource Breakdown Table */}
-                <div className="xl:col-span-6 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <div data-pdf-block className="xl:col-span-6 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
                   <table
                     data-testid="resource-breakdown-table"
                     className="w-full text-[11px] border-collapse"

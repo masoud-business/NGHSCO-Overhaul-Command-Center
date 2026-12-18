@@ -237,13 +237,6 @@ export const AiAnalysisHub: React.FC<AiAnalysisHubProps> = ({
       },
       criticalTasks,
       topParetoCauses: pareto.slice(0, 4),
-      coordinationBottlenecks: state.coordinationStages.map((s) => ({
-        stage: s.shortTitle,
-        progressPct: s.progressPct,
-        status: s.status,
-        activePermits: s.activePermits,
-        blocker: s.blockerNote,
-      })),
     };
   }, [state, filters, lang]);
 

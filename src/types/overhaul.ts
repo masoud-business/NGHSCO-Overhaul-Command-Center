@@ -353,6 +353,7 @@ export interface MspImportPreview {
     totalActualHours?: number;
     milestoneCount?: number;
     criticalCount?: number;
+    deactivatedCount?: number;
     missingSupervisorsCount?: number;
     missingHeadcountCount?: number;
     resourcesFound?: MspXmlResourceSummary[];

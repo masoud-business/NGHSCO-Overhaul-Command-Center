@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   FileDown,
@@ -10,6 +11,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -26,7 +28,17 @@ import {
   DEFAULT_WIDGET_ORDER,
   DEFAULT_WIDGET_TITLES,
 } from '../data/customReportSeed';
-import { computeDataSheetSnapshot, safeDivide } from '../utils/analytics';
+import {
+  computeAreaBreakdown,
+  computeDataSheetSnapshot,
+  computeDisciplineBreakdown,
+  computeExecutiveKpis,
+  computeSCurveSeries,
+  extractHeavyActiveKeyActivities,
+  extractUpcomingCriticalAttentionTasks,
+  safeDivide,
+  type UpcomingAttentionReason,
+} from '../utils/analytics';
 import { formatNumberFa, formatShortJalaliTick, toPersianDigits } from '../utils/format';
 import {
   translateAreaAny,
@@ -84,12 +96,49 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
   const [showEditor, setShowEditor] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [taskSearchQuery, setTaskSearchQuery] = useState('');
+  const [keyActivityCount, setKeyActivityCount] = useState<5 | 10>(10);
+  const [aiKeyLoading, setAiKeyLoading] = useState(false);
+  const [aiCriticalLoading, setAiCriticalLoading] = useState(false);
+  const [aiErrorMsg, setAiErrorMsg] = useState('');
+  const [aiCriticalResult, setAiCriticalResult] = useState<{
+    summary: string;
+    items: Array<{
+      wbs: string;
+      title: string;
+      urgency: string;
+      riskReason: string;
+      recommendedAction: string;
+      owner: string;
+    }>;
+  } | null>(null);
   const [editorTab, setEditorTab] = useState<'general' | 'widgets' | 'activities' | 'risks'>(
     'general'
   );
 
   const config: CustomReportConfig =
     state.customReportConfig ?? createDefaultCustomReportConfig(state.startDateJalali);
+
+  const liveScopeFilters = useMemo<GlobalFilters>(
+    () => ({ reportDay: filters.reportDay, discipline: 'ALL', area: 'ALL' }),
+    [filters.reportDay]
+  );
+
+  const liveKpis = useMemo(
+    () => computeExecutiveKpis(state, liveScopeFilters),
+    [state, liveScopeFilters]
+  );
+  const liveDiscBreakdown = useMemo(
+    () => computeDisciplineBreakdown(state, liveScopeFilters),
+    [state, liveScopeFilters]
+  );
+  const liveAreaBreakdown = useMemo(
+    () => computeAreaBreakdown(state, liveScopeFilters),
+    [state, liveScopeFilters]
+  );
+  const liveSCurve = useMemo(
+    () => computeSCurveSeries(state, liveScopeFilters),
+    [state, liveScopeFilters]
+  );
 
   const latestRecordedSnap = useMemo(
     () => computeDataSheetSnapshot(state.dataSheetRows),
@@ -108,57 +157,83 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
   const activeDayRow = useMemo(
     () =>
+      state.dataSheetRows.find((r) => r.day === filters.reportDay) ??
       state.dataSheetRows.find((r) => r.day === targetSnapDay) ??
       state.dataSheetRows.find((r) => r.day === dsSnap.activeDay) ??
       state.dataSheetRows[0],
-    [state.dataSheetRows, targetSnapDay, dsSnap.activeDay]
+    [state.dataSheetRows, filters.reportDay, targetSnapDay, dsSnap.activeDay]
   );
 
   const isLive = config.dataSourceMode === 'live_sync';
 
   const headerDateText = isLive
-    ? activeDayRow?.dateJalali ?? dsSnap.activeDateJalali
+    ? state.dailyProgress.find((d) => d.day === filters.reportDay)?.dateJalali ??
+      activeDayRow?.dateJalali ??
+      dsSnap.activeDateJalali
     : config.reportDateText;
 
-  const overallPct = isLive ? Math.round(dsSnap.overhaulActualPct) : config.manualOverhaulPct;
+  // In live_sync mode, guarantee 100% numeric parity with Executive Command (computeExecutiveKpis)
+  const overallPct = isLive ? liveKpis.actualProgressPct : config.manualOverhaulPct;
+  const plannedPct = isLive ? liveKpis.plannedProgressPct : dsSnap.overhaulPlanPct;
+  const variancePct = isLive
+    ? liveKpis.variancePct
+    : Math.round((config.manualOverhaulPct - dsSnap.overhaulPlanPct) * 10) / 10;
   const cumulativeHours = isLive
-    ? Math.round(dsSnap.overhaulActualHrs)
+    ? Math.round(liveKpis.totalActualHours)
     : config.manualCumulativeHours;
-  const tempMax = isLive ? dsSnap.maxTemp ?? 14 : config.manualTempMax;
-  const tempMin = isLive ? dsSnap.minTemp ?? 0 : config.manualTempMin;
+  const tempMax = isLive ? liveKpis.tempMax : config.manualTempMax;
+  const tempMin = isLive ? liveKpis.tempMin : config.manualTempMin;
 
   // Discipline values (ordered visually right-to-left in FA, left-to-right in EN)
   const disciplineCards = useMemo(() => {
     const orderKeys = ['Electrical', 'Mechanical', 'Refractory', 'Instrumentation'] as const;
     return orderKeys.map((key) => {
+      if (isLive) {
+        const foundLive = liveDiscBreakdown.find((d) => d.key === key);
+        return {
+          key,
+          displayLabel: translateDisciplineAny(key, lang),
+          actualPct: Math.round((foundLive?.actualPct ?? 0) * 10) / 10,
+          actualHrs: Math.round(foundLive?.actualHours ?? 0),
+          planHrs: Math.round(foundLive?.baselineHours ?? 0),
+          color: DISC_GAUGE_COLORS[key] ?? '#059669',
+        };
+      }
       const found = dsSnap.disciplineDonuts.find((d) => d.key === key);
       return {
         key,
         displayLabel: translateDisciplineAny(key, lang),
-        actualPct: Math.round(found?.actualPct ?? 0),
+        actualPct: Math.round((found?.actualPct ?? 0) * 10) / 10,
         actualHrs: Math.round(found?.actualHrs ?? 0),
         planHrs: Math.round(found?.planHrs ?? 0),
         color: DISC_GAUGE_COLORS[key] ?? '#059669',
       };
     });
-  }, [dsSnap.disciplineDonuts, lang]);
+  }, [isLive, liveDiscBreakdown, dsSnap.disciplineDonuts, lang]);
 
-  // Two-part Area progress bars: outer hollow track = 100% forecasted total volume (baselineTotalHrs),
+  // Two-part Area progress bars: outer hollow track = 100% forecasted total volume (baselineHours),
   // inner filled green bar = actualPct% completed of that area's forecasted volume.
   const areaBars = useMemo(() => {
     const orderKeys = ['Core', 'Utility', 'MHU'] as const;
     return orderKeys.map((key) => {
-      const found = dsSnap.areaDonuts.find((a) => a.key === key);
-      const actualHrs = Math.round(found?.actualHrs ?? 0);
+      const foundLive = isLive ? liveAreaBreakdown.find((a) => a.key === key) : undefined;
+      const foundDs = dsSnap.areaDonuts.find((a) => a.key === key);
+      const actualHrs = Math.round(
+        isLive ? foundLive?.actualHours ?? 0 : foundDs?.actualHrs ?? 0
+      );
       const forecastTotalHrs = Math.max(
         actualHrs,
-        Math.round(found?.baselineTotalHrs ?? found?.planHrs ?? 0)
+        Math.round(
+          isLive
+            ? foundLive?.baselineHours ?? 0
+            : foundDs?.baselineTotalHrs ?? foundDs?.planHrs ?? 0
+        )
       );
       const exactPct =
         forecastTotalHrs > 0
           ? Math.max(0, Math.min(100, safeDivide(actualHrs * 100, forecastTotalHrs, 1)))
-          : Math.max(0, Math.min(100, Math.round(found?.actualPct ?? 0)));
-      const pctRound = Math.round(found?.actualPct ?? exactPct);
+          : Math.max(0, Math.min(100, Math.round((foundDs?.actualPct ?? 0) * 10) / 10));
+      const pctRound = Math.round(exactPct * 10) / 10;
       const remainingHrs = Math.max(0, forecastTotalHrs - actualHrs);
       return {
         key,
@@ -170,10 +245,26 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         pctRound,
       };
     });
-  }, [dsSnap.areaDonuts, lang]);
+  }, [isLive, liveAreaBreakdown, dsSnap.areaDonuts, lang]);
 
-  // S-Curve & Daily Variance points from state.dataSheetRows scoped cleanly to targetSnapDay
+  // S-Curve & Daily Variance points aligned with Executive Command in live_sync mode
   const chartRows = useMemo(() => {
+    if (isLive && liveSCurve.length > 0) {
+      return liveSCurve.map((pt) => {
+        const variance =
+          pt.actualPct !== null
+            ? Math.round((pt.actualPct - pt.baselinePct) * 10) / 10
+            : null;
+        return {
+          day: pt.day,
+          dateJalali: pt.dateJalali,
+          shortTick: formatShortJalaliTick(pt.dateJalali, pt.day),
+          planPct: Math.round(pt.baselinePct),
+          actualPct: pt.actualPct !== null ? Math.round(pt.actualPct) : null,
+          variance,
+        };
+      });
+    }
     const activeCutoff = Math.max(targetSnapDay, 1);
     return state.dataSheetRows.map((row) => {
       const planPct = Math.round(row.overhaulPlanPct ?? 0);
@@ -181,7 +272,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         row.overhaulActualPct !== null && row.day <= activeCutoff
           ? Math.round(row.overhaulActualPct)
           : null;
-      const variance = actualPct !== null ? actualPct - planPct : null;
+      const variance = actualPct !== null ? Math.round((actualPct - planPct) * 10) / 10 : null;
       return {
         day: row.day,
         dateJalali: row.dateJalali,
@@ -191,7 +282,12 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         variance,
       };
     });
-  }, [state.dataSheetRows, targetSnapDay]);
+  }, [isLive, liveSCurve, state.dataSheetRows, targetSnapDay]);
+
+  const upcomingCriticalItems = useMemo(
+    () => extractUpcomingCriticalAttentionTasks(state.tasks, filters.reportDay, 4, 12),
+    [state.tasks, filters.reportDay]
+  );
 
   const taskMap = useMemo(() => new Map(state.tasks.map((t) => [t.id, t])), [state.tasks]);
 
@@ -214,7 +310,7 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
         if (isLive && act.linkedTaskId) {
           const linked = taskMap.get(act.linkedTaskId);
           if (linked) {
-            return { ...act, progressPct: Math.round(linked.percentComplete) };
+            return { ...act, progressPct: Math.round(linked.percentComplete * 10) / 10 };
           }
         }
         return act;
@@ -285,6 +381,185 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
   const handleDeleteActivity = (id: string) => {
     patchConfig({ keyActivities: config.keyActivities.filter((a) => a.id !== id) });
+  };
+
+  const handleAutoExtractKeyActivities = (countOverride?: 5 | 10) => {
+    const limit = countOverride ?? keyActivityCount;
+    setAiErrorMsg('');
+    const extracted = extractHeavyActiveKeyActivities(state.tasks, filters.reportDay, limit).map(
+      (item) => ({
+        id: item.id,
+        title: item.title,
+        progressPct: item.progressPct,
+        linkedTaskId: item.linkedTaskId,
+      })
+    );
+    if (extracted.length === 0) {
+      onNotify(
+        tr('هیچ فعالیت فعالی برای استخراج یافت نشد.', 'No active work packages found to extract.')
+      );
+      return;
+    }
+    patchConfig({ keyActivities: extracted });
+    onNotify(
+      tr(
+        `${toPersianDigits(extracted.length)} فعالیت کلیدی و سنگین در حال اجرا از برنامه MSP استخراج شد.`,
+        `Extracted ${extracted.length} heavy active key activities from MSP schedule.`
+      )
+    );
+  };
+
+  const handleAiExtractKeyActivities = async (countOverride?: 5 | 10) => {
+    const limit = countOverride ?? keyActivityCount;
+    setAiErrorMsg('');
+    setAiKeyLoading(true);
+    try {
+      const candidatePool = extractHeavyActiveKeyActivities(state.tasks, filters.reportDay, 32).map(
+        (c) => ({
+          linkedTaskId: c.linkedTaskId,
+          wbs: c.wbs,
+          title: c.title,
+          baselineWorkHours: c.baselineWork,
+          actualWorkHours: c.actualWork,
+          progressPct: c.progressPct,
+          critical: c.critical,
+          discipline: c.discipline,
+          area: c.area,
+          isInProgress: c.isInProgress,
+        })
+      );
+      const res = await fetch('/api/ai/overhaul-insights', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'key_activities',
+          targetCount: limit,
+          lang,
+          currentReportDay: filters.reportDay,
+          reportDateJalali: headerDateText,
+          candidates: candidatePool,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        activities?: Array<{
+          linkedTaskId: string;
+          title: string;
+          progressPct: number;
+          reason: string;
+        }>;
+      };
+      if (!res.ok || !json.activities?.length) {
+        const msg =
+          json.error ||
+          tr('خطا در دریافت تحلیل هوشمند از Gemini API.', 'Failed to retrieve AI insights.');
+        setAiErrorMsg(msg);
+        onNotify(msg);
+        return;
+      }
+      const nextList: CustomReportKeyActivity[] = json.activities.slice(0, limit).map((a, idx) => {
+        const linked = taskMap.get(a.linkedTaskId);
+        return {
+          id: `ka-ai-${idx + 1}-${a.linkedTaskId}`,
+          title: a.title || linked?.taskName || '',
+          progressPct:
+            linked !== undefined
+              ? Math.round(linked.percentComplete * 10) / 10
+              : Math.round((Number(a.progressPct) || 0) * 10) / 10,
+          linkedTaskId: linked ? linked.id : a.linkedTaskId,
+        };
+      });
+      patchConfig({ keyActivities: nextList });
+      onNotify(
+        tr(
+          `${toPersianDigits(nextList.length)} فعالیت کلیدی توسط هوش مصنوعی انتخاب و جایگزین شد.`,
+          `AI selected ${nextList.length} executive key activities.`
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : tr('ارتباط با سرویس هوش مصنوعی برقرار نشد.', 'Failed to connect to AI service.');
+      setAiErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setAiKeyLoading(false);
+    }
+  };
+
+  const handleAiAnalyzeUpcomingCritical = async () => {
+    setAiErrorMsg('');
+    setAiCriticalLoading(true);
+    try {
+      const candidates = upcomingCriticalItems.map((it) => ({
+        wbs: it.wbs,
+        taskName: it.taskName,
+        discipline: it.discipline,
+        area: it.area,
+        baselineWorkHours: it.baselineWork,
+        remainingHours: it.remainingHours,
+        percentComplete: it.percentComplete,
+        plannedPercent: it.plannedPercent,
+        variancePct: it.variancePct,
+        startDay: it.startDay,
+        finishDay: it.finishDay,
+        finishDateJalali: it.finishDateStr,
+        critical: it.critical,
+        reason: it.reason,
+        responsible: it.responsible,
+      }));
+      const res = await fetch('/api/ai/overhaul-insights', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'upcoming_critical',
+          lang,
+          currentReportDay: filters.reportDay,
+          reportDateJalali: headerDateText,
+          candidates,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        summary?: string;
+        items?: Array<{
+          wbs: string;
+          title: string;
+          urgency: string;
+          riskReason: string;
+          recommendedAction: string;
+          owner: string;
+        }>;
+      };
+      if (!res.ok) {
+        const msg =
+          json.error ||
+          tr('خطا در تحلیل هوشمند موارد آتی.', 'Failed to run upcoming critical AI analysis.');
+        setAiErrorMsg(msg);
+        onNotify(msg);
+        return;
+      }
+      setAiCriticalResult({
+        summary: json.summary ?? '',
+        items: Array.isArray(json.items) ? json.items : [],
+      });
+      onNotify(
+        tr(
+          'تحلیل هوشمند فعالیت‌های بحرانی روزهای آتی آماده شد.',
+          'AI lookahead critical path analysis completed.'
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : tr('ارتباط با سرور هوش مصنوعی برقرار نشد.', 'Failed to contact AI server.');
+      setAiErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setAiCriticalLoading(false);
+    }
   };
 
   const handleAddRisk = () => {
@@ -1053,22 +1328,6 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           >
             <div className="pb-1.5 border-b border-slate-100 mb-3">
               <h3 className="text-center text-[13px] font-bold text-slate-800">{title}</h3>
-              <div className="flex flex-wrap items-center justify-center gap-3 mt-1.5 text-[9.5px] font-semibold text-slate-600">
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    className="w-3 h-2.5 rounded-[2px]"
-                    style={{ backgroundColor: config.accentGreenColor || '#059669' }}
-                  />
-                  {tr('بخش پر: انجام‌شده (٪)', 'Filled: Completed (%)')}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    className="w-3 h-2.5 rounded-[2px] border bg-slate-50"
-                    style={{ borderColor: config.accentGreenColor || '#059669' }}
-                  />
-                  {tr('بخش خالی: کل حجم کار پیش‌بینی‌شده', 'Hollow: Total Forecasted Work')}
-                </span>
-              </div>
             </div>
 
             <div className="space-y-4 flex-1 flex flex-col justify-center px-1" dir={dir}>
@@ -1146,15 +1405,22 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           </div>
         </div>
 
-        {/* KPI 2: Overall % */}
+        {/* KPI 2: Overall % & Variance */}
         <div
-          className="rounded-md p-2.5 text-white flex flex-col items-center justify-center text-center min-h-[78px] shadow-xs"
+          data-testid="custom-report-overall-kpi"
+          className="rounded-md p-2 text-white flex flex-col items-center justify-center text-center min-h-[78px] shadow-xs"
           style={{ backgroundColor: kpiBg }}
         >
           <div className="text-[11px] font-semibold opacity-95">
             {tr('درصد پیشرفت کل', 'Overall Progress')}
           </div>
-          <div className="text-2xl font-extrabold mt-1 tabular-nums">{overallPct}%</div>
+          <div className="text-2xl font-extrabold mt-0.5 tabular-nums">{overallPct}%</div>
+          <div className="text-[9.5px] font-semibold opacity-95 tabular-nums mt-0.5">
+            {tr(
+              `برنامه: ${plannedPct}% · انحراف: ${variancePct > 0 ? '+' : ''}${variancePct}%`,
+              `Plan: ${plannedPct}% · Var: ${variancePct > 0 ? '+' : ''}${variancePct}%`
+            )}
+          </div>
         </div>
 
         {/* KPI 3: Site Temp & Sun Icon */}
@@ -1270,6 +1536,52 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
 
           <button
             type="button"
+            onClick={() => handleAutoExtractKeyActivities()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {tr(
+              `استخراج خودکار ${toPersianDigits(keyActivityCount)} فعالیت سنگین`,
+              `Auto-Extract Top ${keyActivityCount}`
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={aiKeyLoading}
+            onClick={() => void handleAiExtractKeyActivities()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-purple-300 dark:border-purple-800 bg-purple-50/80 dark:bg-purple-950/30 text-purple-800 dark:text-purple-200 hover:bg-purple-100 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+          >
+            {aiKeyLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {tr(
+              `انتخاب هوشمند AI (${toPersianDigits(keyActivityCount)})`,
+              `AI Pick (${keyActivityCount})`
+            )}
+          </button>
+
+          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+            {([5, 10] as const).map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                onClick={() => setKeyActivityCount(cnt)}
+                className={`px-2 py-1.5 rounded-md font-bold tabular-nums cursor-pointer ${
+                  keyActivityCount === cnt
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {toPersianDigits(cnt)}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
             onClick={() => setShowEditor((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 cursor-pointer whitespace-nowrap"
           >
@@ -1305,6 +1617,15 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           </button>
         </div>
       </section>
+
+      {aiErrorMsg && (
+        <div
+          role="alert"
+          className="no-print rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-medium text-amber-900 dark:text-amber-200"
+        >
+          {aiErrorMsg}
+        </div>
+      )}
 
       {/* Customization Drawer Panel (Hidden on Print) */}
       {showEditor && (
@@ -1822,6 +2143,181 @@ export const CustomExecutiveReport: React.FC<CustomExecutiveReportProps> = ({
           </span>
         </footer>
       </article>
+
+      {/* Upcoming Critical & Near-Critical Lookahead Watchlist + Gemini AI Synthesis */}
+      <section
+        data-testid="upcoming-critical-attention-section"
+        className="no-print max-w-[1320px] mx-auto rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-white dark:bg-slate-900 p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {tr(
+                  'موارد نیازمند توجه در روزهای آتی (فعالیت‌های مسیر بحرانی و در آستانه بحرانی)',
+                  'Upcoming Days Attention Watchlist (Critical & Near-Critical Path)'
+                )}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {tr(
+                  `پایش فعالیت‌های بحرانی فعال، دارای عقب‌ماندگی، نزدیک به سررسید یا شروع سنگین تا ۴ روز آینده (مبنای روز ${toPersianDigits(filters.reportDay)})`,
+                  `Real-time scan of active critical tasks, near-deadline packages, slippage, and heavy starts within 4-day lookahead (Day ${filters.reportDay})`
+                )}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={aiCriticalLoading || upcomingCriticalItems.length === 0}
+            onClick={() => void handleAiAnalyzeUpcomingCritical()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white cursor-pointer whitespace-nowrap"
+          >
+            {aiCriticalLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {aiCriticalLoading
+              ? tr('در حال تحلیل هوشمند...', 'Analyzing with AI...')
+              : tr('تحلیل هوشمند AI روزهای آتی', 'AI Critical Lookahead Analysis')}
+          </button>
+        </div>
+
+        {aiCriticalResult && (
+          <div className="rounded-xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/50 dark:bg-purple-950/20 p-4 space-y-3">
+            <div className="text-xs font-bold text-purple-900 dark:text-purple-200">
+              {tr('جمع‌بندی و توصیه‌های جبرانی هوش مصنوعی (Gemini)', 'Gemini Executive Lookahead Brief')}
+            </div>
+            {aiCriticalResult.summary && (
+              <p className="text-xs text-slate-700 dark:text-slate-200 leading-6">
+                {aiCriticalResult.summary}
+              </p>
+            )}
+            {aiCriticalResult.items.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {aiCriticalResult.items.map((aiItem, i) => (
+                  <div
+                    key={`${aiItem.wbs}-${i}`}
+                    className="rounded-lg border border-purple-200/80 dark:border-purple-900/40 bg-white dark:bg-slate-900 p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-white truncate">
+                        [{aiItem.wbs}] {aiItem.title}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[10px] font-bold shrink-0">
+                        {aiItem.urgency}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {aiItem.riskReason}
+                    </div>
+                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      {tr('اقدام جبرانی:', 'Mitigation:')} {aiItem.recommendedAction} ({aiItem.owner})
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <table className={`w-full text-xs border-collapse ${isEn ? 'text-left' : 'text-right'}`}>
+            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
+              <tr>
+                <th className="py-2 px-2.5 font-bold">WBS</th>
+                <th className="py-2 px-2.5 font-bold">{tr('نام فعالیت', 'Activity Name')}</th>
+                <th className="py-2 px-2.5 font-bold text-center">{tr('وضعیت بحرانی', 'Priority')}</th>
+                <th className="py-2 px-2.5 font-bold text-center">{tr('گرایش / ناحیه', 'Disc / Area')}</th>
+                <th className="py-2 px-2.5 font-bold text-center">{tr('حجم باقیمانده (ساعت)', 'Rem. Hrs')}</th>
+                <th className="py-2 px-2.5 font-bold text-center">{tr('واقعی / برنامه', 'Act / Plan')}</th>
+                <th className="py-2 px-2.5 font-bold text-center">{tr('پایان مبنا', 'Target Finish')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {upcomingCriticalItems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-slate-500">
+                    {tr(
+                      'در بازه پیش‌رو مورد بحرانی یا در آستانه بحرانی ثبت نشده است.',
+                      'No critical or near-critical tasks flagged in the upcoming lookahead window.'
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                upcomingCriticalItems.map((item) => {
+                  const reasonLabelMap: Record<UpcomingAttentionReason, { fa: string; en: string; cls: string }> = {
+                    critical_overdue: {
+                      fa: 'بحرانی معوق',
+                      en: 'Critical Overdue',
+                      cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200',
+                    },
+                    critical_active: {
+                      fa: 'مسیر بحرانی فعال',
+                      en: 'Critical Active',
+                      cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300',
+                    },
+                    critical_upcoming: {
+                      fa: 'شروع بحرانی پیش‌رو',
+                      en: 'Critical Upcoming',
+                      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
+                    },
+                    near_critical_deadline: {
+                      fa: 'نزدیک به سررسید (آستانه بحرانی)',
+                      en: 'Near-Critical Deadline',
+                      cls: 'bg-amber-50 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300',
+                    },
+                    schedule_slippage: {
+                      fa: 'انحراف منفی برنامه',
+                      en: 'Schedule Slippage',
+                      cls: 'bg-orange-50 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300',
+                    },
+                    heavy_upcoming_start: {
+                      fa: 'آغاز حجیم پیش‌رو',
+                      en: 'Heavy Upcoming Start',
+                      cls: 'bg-blue-50 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300',
+                    },
+                  };
+                  const badge = reasonLabelMap[item.reason];
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-2 px-2.5 font-mono-num text-slate-600 dark:text-slate-300">
+                        {item.wbs}
+                      </td>
+                      <td className="py-2 px-2.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {item.taskName}
+                      </td>
+                      <td className="py-2 px-2.5 text-center">
+                        <span className={`inline-block px-2 py-0.5 rounded text-[10.5px] font-bold ${badge.cls}`}>
+                          {isEn ? badge.en : badge.fa}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2.5 text-center text-[11px] text-slate-600 dark:text-slate-300">
+                        {translateDisciplineAny(item.discipline, lang)} · {translateAreaAny(item.area, lang, true)}
+                      </td>
+                      <td className="py-2 px-2.5 text-center tabular-nums font-bold text-slate-800 dark:text-slate-200">
+                        {formatNumberFa(item.remainingHours)} / {formatNumberFa(item.baselineWork)}
+                      </td>
+                      <td className="py-2 px-2.5 text-center tabular-nums">
+                        <span className="font-bold text-slate-900 dark:text-white">{item.percentComplete}%</span>
+                        <span className="text-slate-400 mx-1">/</span>
+                        <span className="text-slate-500">{item.plannedPercent}%</span>
+                      </td>
+                      <td className="py-2 px-2.5 text-center tabular-nums text-slate-600 dark:text-slate-300">
+                        {isEn ? item.finishDateStr : toPersianDigits(item.finishDateStr)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 };

@@ -16,8 +16,11 @@ import {
   computeParetoAnalysis,
   computeResourceBreakdown,
   computeSCurveSeries,
+  extractHeavyActiveKeyActivities,
+  extractUpcomingCriticalAttentionTasks,
   parseTaskResourceNames,
 } from './analytics';
+import { computeSmartPdfPageSlices } from './pdfExport';
 import {
   buildSampleMspCsvString,
   convertMappedRowsToTasks,
@@ -287,12 +290,13 @@ test('MS Project XML parser handles attached Overhaul_1405_09_21_1a9dfeb0.xml ac
   const xmlText = fs.readFileSync(xmlPath, 'utf8');
   const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_21.xml');
 
-  assert.equal(preview.rawRows.length, 1563);
+  assert.equal(preview.rawRows.length, 1554);
+  assert.equal(preview.projectMeta?.deactivatedCount, 9);
   assert.equal(preview.projectMeta?.totalDurationDays, 21);
   assert.equal(preview.projectMeta?.startDateJalali, '1405/09/18');
   assert.equal(preview.projectMeta?.finishDateJalali, '1405/10/08');
-  assert.equal(preview.projectMeta?.totalBaselineHours, 30296);
-  assert.equal(preview.projectMeta?.milestoneCount, 21);
+  assert.equal(preview.projectMeta?.totalBaselineHours, 30116);
+  assert.equal(preview.projectMeta?.milestoneCount, 14);
   assert.equal(preview.projectMeta?.criticalCount, 10);
   assert.equal(preview.projectMeta?.resourcesFound?.length, 24);
 });
@@ -425,7 +429,7 @@ test('XML parser StatusDate/TimephasedData extraction and adaptDashboardFromMspX
 
   assert.equal(preview.projectMeta?.statusDateJalali, '1405/09/20');
   assert.equal(preview.projectMeta?.detectedReportDay, 3);
-  assert.equal(preview.projectMeta?.totalActualHours, 1097);
+  assert.equal(preview.projectMeta?.totalActualHours, 1049);
   assert.ok((preview.projectMeta?.dailyTimephasedBuckets?.length ?? 0) >= 3);
 
   const baseState = createInitialProjectState();
@@ -506,5 +510,80 @@ test('computeResourceBreakdown aggregates MSP Resource Names with baseline hour 
   assert.ok(enReport.includes('Offline STO Engineering Diagnostic Report'));
   assert.ok(enReport.includes('Critical Path Risks'));
 });
+
+test('Day 8 XML (Overhaul_1405_09_26.xml) excludes deactivated tasks, computes exact 29,678 baseline hrs & 9,244 actual hrs, and matches Executive KPIs cleanly', () => {
+  const xmlPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/Overhaul_1405_09_26_bcd5b93d.xml'
+  );
+  assert.equal(fs.existsSync(xmlPath), true, 'Day 8 XML fixture must exist');
+
+  const xmlText = fs.readFileSync(xmlPath, 'utf8');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_26.xml');
+
+  assert.equal(preview.rawRows.length, 1567);
+  assert.equal(preview.projectMeta?.deactivatedCount, 40);
+  assert.equal(preview.projectMeta?.totalBaselineHours, 29678);
+  assert.equal(preview.projectMeta?.totalActualHours, 9244);
+  assert.equal(preview.projectMeta?.detectedReportDay, 8);
+  assert.equal(preview.projectMeta?.statusDateJalali, '1405/09/25');
+
+  const baseState = createInitialProjectState();
+  const converted = convertMappedRowsToTasks(
+    preview.rawRows,
+    preview.suggestedMapping,
+    baseState.tasks,
+    false
+  );
+  const adapted = adaptDashboardFromMspXml(converted, baseState, {
+    fileName: 'Overhaul_1405_09_26.xml',
+    projectMeta: preview.projectMeta,
+  });
+
+  const execKpis = computeExecutiveKpis(adapted, {
+    reportDay: adapted.currentReportDay,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  const sCurve = computeSCurveSeries(adapted, {
+    reportDay: adapted.currentReportDay,
+    discipline: 'ALL',
+    area: 'ALL',
+  });
+  const day8Curve = sCurve.find((pt) => pt.day === 8)!;
+
+  assert.equal(execKpis.totalBaselineHours, 29678);
+  assert.equal(execKpis.totalActualHours, 9244);
+  assert.equal(day8Curve.actualHours, execKpis.totalActualHours);
+  assert.equal(adapted.customReportConfig?.keyActivities.length, 10);
+
+  // Heavy active key activities supports 5 & 10 item extraction
+  const top5Heavy = extractHeavyActiveKeyActivities(adapted.tasks, adapted.currentReportDay, 5);
+  const top10Heavy = extractHeavyActiveKeyActivities(adapted.tasks, adapted.currentReportDay, 10);
+  assert.equal(top5Heavy.length, 5);
+  assert.equal(top10Heavy.length, 10);
+  assert.ok(top5Heavy.every((item) => item.progressPct < 100 && item.title.length > 0));
+
+  // Upcoming critical / near-critical attention items scan incomplete high-priority work
+  const attention = extractUpcomingCriticalAttentionTasks(adapted.tasks, adapted.currentReportDay, 8);
+  assert.ok(attention.length > 0);
+  assert.ok(attention.every((t) => t.percentComplete < 100 && Boolean(t.reason)));
+});
+
+test('computeSmartPdfPageSlices snaps cleanly above mid-card splits for portrait A4 galleries', () => {
+  const slices = computeSmartPdfPageSlices(2400, 1000, [
+    { top: 0, bottom: 450 },
+    { top: 470, bottom: 920 },
+    { top: 940, bottom: 1380 }, // straddles 1000px boundary!
+    { top: 1400, bottom: 2350 },
+  ]);
+
+  // First slice must break cleanly BEFORE y=940 instead of slicing through the 940..1380 block
+  assert.ok(slices.length >= 3);
+  assert.equal(slices[0].startY, 0);
+  assert.ok(slices[0].heightPx <= 940, `Expected first slice <= 940, got ${slices[0].heightPx}`);
+  assert.equal(slices[1].startY, slices[0].heightPx);
+});
+
 
 

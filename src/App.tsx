@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   BarChart3,
+  CloudSun,
   Cpu,
   FileSpreadsheet,
   FileText,
@@ -17,7 +18,6 @@ import {
   Table2,
   Upload,
   Users,
-  Workflow,
   X,
 } from 'lucide-react';
 import { createInitialProjectState } from './data/seedData';
@@ -151,11 +151,11 @@ const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'coordination',
     group: 'analytics',
-    labelFa: 'تحویل بین‌واحدی و آب‌وهوای سایت',
-    labelEn: 'Handoffs & Site Weather',
-    shortDescFa: 'هواشناسی نی‌ریز و گیت‌های MC',
-    shortDescEn: 'Neyriz Weather & MC Gates',
-    icon: Workflow,
+    labelFa: 'پایش و پیش‌بینی جوی سایت',
+    labelEn: 'Neyriz Site Weather',
+    shortDescFa: 'پیش‌بینی آنلاین تا پایان پروژه',
+    shortDescEn: 'Live Forecast Through Finish',
+    icon: CloudSun,
   },
   {
     id: 'setup',

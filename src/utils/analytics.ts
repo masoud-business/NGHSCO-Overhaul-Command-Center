@@ -519,7 +519,12 @@ export function computeSCurveSeries(
       forecastPct,
       baselineHours: Math.round((baselinePct / 100) * totalBaselineHours),
       revisedHours: Math.round((revisedPct / 100) * totalBaselineHours),
-      actualHours: actualPct !== null ? Math.round((actualPct / 100) * totalBaselineHours) : null,
+      actualHours:
+        actualPct !== null
+          ? rec.day === effectiveActualDay
+            ? kpis.totalActualHours
+            : Math.round((actualPct / 100) * totalBaselineHours)
+          : null,
       forecastHours:
         forecastPct !== null ? Math.round((forecastPct / 100) * totalBaselineHours) : null,
       dailyPlannedHours,
@@ -1295,8 +1300,6 @@ export function buildOfflineStoAuditReport(
   const laggingDisc = [...ds.disciplineDonuts].sort((a, b) => a.varianceHrs - b.varianceHrs)[0];
   const leadingDisc = [...ds.disciplineDonuts].sort((a, b) => b.actualPct - a.actualPct)[0];
   const topResource = resources[0];
-  const activeStages = state.coordinationStages.filter((s) => s.status === 'at_risk' || s.status === 'active');
-  const completedStagesCount = state.coordinationStages.filter((s) => s.status === 'completed').length;
 
   if (lang === 'en') {
     return [
@@ -1313,19 +1316,18 @@ export function buildOfflineStoAuditReport(
       `- **Top Resource Workload:** **${topResource?.resourceName ?? 'N/A'}** carrying **${(topResource?.baselineHours ?? 0).toLocaleString('en-US')}** baseline hrs (${topResource?.weightPct ?? 0}% share, ${topResource?.actualPct ?? 0}% complete, SPI = ${topResource?.spi ?? 1}).`,
       `- **Primary Pareto Delay Cause:** "${pareto[0]?.category ?? 'None recorded'}" (${pareto[0]?.sharePct ?? 0}% share, ${pareto[0]?.impactHours ?? 0} hrs impact).`,
       '',
-      '## 3. Critical Path Risks & Inter-Unit Coordination',
+      '## 3. Critical Path Risks & Schedule Lookahead',
       ...(delayedCritical.length > 0
         ? delayedCritical.map(
             (t, i) =>
               `${i + 1}. **[${t.wbs}] ${t.taskName}** (${getDisciplineLabel(t.discipline, 'en')} / ${getAreaLabel(t.area, 'en')}) — Actual ${t.percentComplete}% vs. Plan ${t.plannedPercentAtDay10}% | Mitigation: ${t.correctiveAction || 'Accelerate critical workfront'}`
           )
         : ['- No critical-path tasks are currently flagged as delayed or requiring escalation.']),
-      `- **Handover Gate Readiness (MC):** ${completedStagesCount} of ${state.coordinationStages.length} handover gates completed, ${activeStages.length} active/monitored gates in progress.`,
       '',
       '## 4. Recommended 24-Hour Operational Actions (Offline Engine)',
       `1. **Reallocate Crew Capacity to ${laggingDisc.label} & Core Unit:** Recover the ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} man-hr deficit via night-shift overlap and clearing scaffolding/refractory interferences.`,
-      `2. **Weather-Safe Execution (${ds.minTemp ?? '—'} to ${ds.maxTemp ?? '—'} °C):** Enforce lifting and leak-test checklists prior to MC certificate sign-off.`,
-      `3. **Advance MC-to-Cold-Run Chain:** Expedite Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}%) and MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}%) clearance for parallel pre-commissioning.`,
+      `2. **Weather-Safe Execution (${ds.minTemp ?? '—'} to ${ds.maxTemp ?? '—'} °C):** Enforce lifting and leak-test checklists prior to Mechanical Completion sign-off.`,
+      `3. **Advance Pre-Commissioning Readiness:** Expedite Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}%) and MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}%) clearance for parallel cold run.`,
     ].join('\n');
   }
 
@@ -1343,17 +1345,201 @@ export function buildOfflineStoAuditReport(
     `- **بیشترین حجم کار در سطح منابع (Resource Name):** منبع **${topResource?.resourceName ?? '—'}** با سهم **${topResource?.weightPct ?? 0}٪** (${(topResource?.baselineHours ?? 0).toLocaleString('en-US')} نفر-ساعت مبنا و پیشرفت ${topResource?.actualPct ?? 0}٪).`,
     `- **علت اول پارتو توقفات:** «${pareto[0]?.category ?? '—'}» با سهم **${pareto[0]?.sharePct ?? 0}٪** (${pareto[0]?.impactHours ?? 0} نفر-ساعت اثر تاخیر).`,
     '',
-    '## ۳. ریسک‌های مسیر بحرانی (Critical Path) و سامانه هماهنگی',
+    '## ۳. ریسک‌های مسیر بحرانی (Critical Path) و پایش پیش‌رو',
     ...delayedCritical.map(
       (t, i) =>
         `${i + 1}. **[${t.wbs}] ${t.taskName}** (${DISCIPLINE_LABELS[t.discipline]} / ${AREA_LABELS[t.area]}) — واقعی ${t.percentComplete}٪ در برابر برنامه ${t.plannedPercentAtDay10}٪ | اقدام جبرانی: ${t.correctiveAction}`
     ),
-    `- **وضعیت گیت‌های تحویل بین‌واحدی (MC):** تکمیل ${completedStagesCount} از ${state.coordinationStages.length} گیت تحویل و پایش فعال ${activeStages.length} گیت در جریان سایت.`,
     '',
     '## ۴. توصیه‌های عملیاتی ۲۴ ساعت آینده (بدون نیاز به اینترنت)',
     `1. **تمرکز منابع بر ${laggingDisc.label} و ناحیه Core:** جبران کسری ${Math.abs(laggingDisc.varianceHrs).toLocaleString('en-US')} نفر-ساعتی از طریق همپوشانی شیفت شب و حذف تداخل داربست/نسوز.`,
-    `2. **تضمین ایمنی در شرایط جوی (${ds.weather}، دمای ${ds.minTemp ?? '—'} تا ${ds.maxTemp ?? '—'} درجه):** کنترل عملیات لیفتینگ و تست نشتی پیش از صدور گواهی MC.`,
-    `3. **تکمیل زنجیره MC به Cold Run:** آزادسازی فوری نواحی Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}٪) و MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}٪) جهت شروع پیش‌راه‌اندازی موازی.`,
+    `2. **تضمین ایمنی در شرایط جوی (${ds.weather}، دمای ${ds.minTemp ?? '—'} تا ${ds.maxTemp ?? '—'} درجه):** کنترل عملیات لیفتینگ و تست نشتی پیش از تایید مراحل تکمیل مکانیکی.`,
+    `3. **آماده‌سازی مسیر پیش‌راه‌اندازی:** آزادسازی فوری نواحی Utility (${ds.areaDonuts.find((a) => a.key === 'Utility')?.actualPct ?? 0}٪) و MHU (${ds.areaDonuts.find((a) => a.key === 'MHU')?.actualPct ?? 0}٪) جهت شروع پیش‌راه‌اندازی موازی.`,
   ].join('\n');
+}
+
+export interface ExtractedKeyActivity {
+  id: string;
+  title: string;
+  progressPct: number;
+  linkedTaskId: string;
+  wbs: string;
+  baselineWork: number;
+  actualWork: number;
+  critical: boolean;
+  discipline: Discipline;
+  area: PlantArea;
+  isInProgress: boolean;
+}
+
+/**
+ * Extracts the most important, highest-volume (man-hour heavy), and currently active
+ * tasks for Executive Daily Report "Key Activities" tables.
+ */
+export function extractHeavyActiveKeyActivities(
+  tasks: OverhaulTask[],
+  currentReportDay: number,
+  limit = 10
+): ExtractedKeyActivity[] {
+  const workTasks = tasks.filter((t) => t.baselineWork > 0);
+  const pool = workTasks.length > 0 ? workTasks : tasks;
+
+  const scored = pool.map((t) => {
+    const isInProgress =
+      (t.percentComplete > 0 && t.percentComplete < 100) ||
+      (t.startDay <= currentReportDay &&
+        t.finishDay >= currentReportDay &&
+        t.percentComplete < 100);
+    const isNearTerm =
+      t.percentComplete < 100 &&
+      t.startDay <= currentReportDay + 2 &&
+      t.finishDay >= currentReportDay - 1;
+    const isRecentComplete =
+      t.percentComplete >= 100 && t.finishDay >= currentReportDay - 1;
+
+    const activeTier = isInProgress
+      ? 1_000_000
+      : isNearTerm
+      ? 350_000
+      : isRecentComplete
+      ? 120_000
+      : 0;
+    const criticalBoost = t.critical ? 180_000 : 0;
+    const volumeScore = t.baselineWork * 100 + t.actualWork * 30;
+    return {
+      task: t,
+      isInProgress,
+      score: activeTier + criticalBoost + volumeScore,
+    };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.task.baselineWork - a.task.baselineWork;
+  });
+
+  return scored.slice(0, Math.max(1, limit)).map(({ task, isInProgress }, idx) => ({
+    id: `ka-auto-${idx + 1}-${task.id}`,
+    title: task.taskName,
+    progressPct: Math.round(task.percentComplete * 10) / 10,
+    linkedTaskId: task.id,
+    wbs: task.wbs,
+    baselineWork: task.baselineWork,
+    actualWork: task.actualWork,
+    critical: task.critical,
+    discipline: task.discipline,
+    area: task.area,
+    isInProgress,
+  }));
+}
+
+export type UpcomingAttentionReason =
+  | 'critical_overdue'
+  | 'critical_active'
+  | 'critical_upcoming'
+  | 'near_critical_deadline'
+  | 'heavy_upcoming_start'
+  | 'schedule_slippage';
+
+export interface UpcomingCriticalAttentionItem {
+  id: string;
+  wbs: string;
+  taskName: string;
+  discipline: Discipline;
+  area: PlantArea;
+  baselineWork: number;
+  actualWork: number;
+  remainingHours: number;
+  percentComplete: number;
+  plannedPercent: number;
+  variancePct: number;
+  startDay: number;
+  finishDay: number;
+  startDateStr: string;
+  finishDateStr: string;
+  critical: boolean;
+  responsible: string;
+  reason: UpcomingAttentionReason;
+  urgencyScore: number;
+}
+
+/**
+ * Identifies incomplete critical-path and near-critical activities requiring
+ * executive attention in the upcoming days (overdue, finishing soon, heavy starts, or slipping).
+ */
+export function extractUpcomingCriticalAttentionTasks(
+  tasks: OverhaulTask[],
+  currentReportDay: number,
+  lookaheadDays = 4,
+  limit = 15
+): UpcomingCriticalAttentionItem[] {
+  const items: UpcomingCriticalAttentionItem[] = [];
+
+  for (const t of tasks) {
+    if (t.percentComplete >= 100) continue;
+
+    const variancePct = Math.round((t.percentComplete - t.plannedPercentAtDay10) * 10) / 10;
+    const effectiveAct =
+      t.actualWork > 0 ? t.actualWork : (t.baselineWork * t.percentComplete) / 100;
+    const remainingHours = Math.max(0, Math.round(t.baselineWork - effectiveAct));
+
+    let reason: UpcomingAttentionReason | null = null;
+    let urgencyScore = 0;
+
+    if (t.critical && t.finishDay < currentReportDay) {
+      reason = 'critical_overdue';
+      urgencyScore = 5000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 25;
+    } else if (t.critical && t.startDay <= currentReportDay) {
+      reason = 'critical_active';
+      urgencyScore = 4000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
+    } else if (t.critical && t.startDay <= currentReportDay + lookaheadDays) {
+      reason = 'critical_upcoming';
+      urgencyScore = 3500 + t.baselineWork;
+    } else if (t.finishDay <= currentReportDay + 2 && t.percentComplete < 85 && t.baselineWork > 0) {
+      reason = 'near_critical_deadline';
+      urgencyScore = 3000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
+    } else if (variancePct <= -8 && t.startDay <= currentReportDay) {
+      reason = 'schedule_slippage';
+      urgencyScore = 2400 + t.baselineWork + Math.abs(variancePct) * 18;
+    } else if (
+      t.startDay > currentReportDay &&
+      t.startDay <= currentReportDay + lookaheadDays &&
+      t.baselineWork >= 40
+    ) {
+      reason = 'heavy_upcoming_start';
+      urgencyScore = 1500 + t.baselineWork;
+    }
+
+    if (!reason) continue;
+
+    items.push({
+      id: t.id,
+      wbs: t.wbs,
+      taskName: t.taskName,
+      discipline: t.discipline,
+      area: t.area,
+      baselineWork: t.baselineWork,
+      actualWork: t.actualWork,
+      remainingHours,
+      percentComplete: Math.round(t.percentComplete * 10) / 10,
+      plannedPercent: Math.round(t.plannedPercentAtDay10 * 10) / 10,
+      variancePct,
+      startDay: t.startDay,
+      finishDay: t.finishDay,
+      startDateStr: t.startDateStr,
+      finishDateStr: t.finishDateStr,
+      critical: t.critical,
+      responsible: t.responsible,
+      reason,
+      urgencyScore,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (b.urgencyScore !== a.urgencyScore) return b.urgencyScore - a.urgencyScore;
+    return b.baselineWork - a.baselineWork;
+  });
+
+  return items.slice(0, Math.max(1, limit));
 }
 

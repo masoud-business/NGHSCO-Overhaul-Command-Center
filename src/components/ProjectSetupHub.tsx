@@ -73,8 +73,8 @@ const TEMPLATE_SHEETS_INFO = [
   {
     name: '06_مراحل_هماهنگی_PERED',
     nameEn: '06_PERED_Coordination',
-    desc: 'گیت‌های تحویل بین‌واحدی، آمادگی MC، PTW و مسئول هر گیت',
-    descEn: 'Inter-unit MC handoff gates, PTW readiness & gate coordinators',
+    desc: 'مراحل کلیدی اجرای اورهال واحد PERED و مسئولین اجرایی هر فاز',
+    descEn: 'Key PERED overhaul phases & execution leads (optional)',
   },
 ];
 

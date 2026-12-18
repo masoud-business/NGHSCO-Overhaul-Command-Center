@@ -5,6 +5,70 @@ export interface PdfExportOptions {
   fileName: string;
   orientation: 'landscape' | 'portrait';
   fitSinglePage?: boolean;
+  avoidBreakSelector?: string;
+}
+
+export interface PdfBlockBound {
+  top: number;
+  bottom: number;
+}
+
+export interface PdfPageSlice {
+  startY: number;
+  heightPx: number;
+}
+
+/**
+ * Computes vertical pixel slices for multi-page A4 PDF export so page boundaries
+ * snap above any element matching `blockBoundsPx` whenever a break would otherwise cut mid-card.
+ */
+export function computeSmartPdfPageSlices(
+  imgHeightPx: number,
+  pageSliceHeightPx: number,
+  blockBoundsPx: PdfBlockBound[]
+): PdfPageSlice[] {
+  if (imgHeightPx <= 0 || pageSliceHeightPx <= 0) return [];
+  if (imgHeightPx <= pageSliceHeightPx) {
+    return [{ startY: 0, heightPx: imgHeightPx }];
+  }
+
+  const sortedBlocks = [...blockBoundsPx]
+    .filter((b) => Number.isFinite(b.top) && Number.isFinite(b.bottom) && b.bottom > b.top)
+    .sort((a, b) => a.top - b.top);
+
+  const slices: PdfPageSlice[] = [];
+  let yOffsetPx = 0;
+
+  while (yOffsetPx < imgHeightPx) {
+    const remaining = imgHeightPx - yOffsetPx;
+    if (remaining <= pageSliceHeightPx) {
+      slices.push({ startY: yOffsetPx, heightPx: remaining });
+      break;
+    }
+
+    const naiveEnd = yOffsetPx + pageSliceHeightPx;
+    let smartEnd = naiveEnd;
+
+    // Find any block straddling naiveEnd that fits on a single page cleanly
+    for (const blk of sortedBlocks) {
+      const blkHeight = blk.bottom - blk.top;
+      if (
+        blk.top > yOffsetPx + 24 &&
+        blk.top < naiveEnd &&
+        blk.bottom > naiveEnd &&
+        blkHeight <= pageSliceHeightPx
+      ) {
+        smartEnd = Math.floor(blk.top) - 4;
+        break;
+      }
+    }
+
+    const currentSlicePx = Math.max(40, Math.min(pageSliceHeightPx, smartEnd - yOffsetPx));
+    slices.push({ startY: yOffsetPx, heightPx: currentSlicePx });
+    yOffsetPx += currentSlicePx;
+  }
+
+  return slices;
 }
 
 function loadImage(dataUrl: string): Promise<HTMLImageElement> {
@@ -32,6 +96,18 @@ export async function exportElementToA4Pdf(
       // Ignore font readiness rejections
     }
   }
+
+  // Capture block vertical coordinates relative to container before rasterization
+  const containerRect = element.getBoundingClientRect();
+  const rawDomBlocks: PdfBlockBound[] = options.avoidBreakSelector
+    ? Array.from(element.querySelectorAll<HTMLElement>(options.avoidBreakSelector)).map((node) => {
+        const r = node.getBoundingClientRect();
+        return {
+          top: Math.max(0, r.top - containerRect.top),
+          bottom: Math.max(0, r.bottom - containerRect.top),
+        };
+      })
+    : [];
 
   const dataUrl = await toPng(element, {
     cacheBust: true,
@@ -75,7 +151,6 @@ export async function exportElementToA4Pdf(
     const offsetY = marginMm + (usableHeightMm - drawH) / 2;
     pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
   } else {
-    // Multi-page vertical slicing on an offscreen canvas so pages never clip awkwardly
     const mmPerPx = usableWidthMm / imgWidthPx;
     const totalHeightMm = imgHeightPx * mmPerPx;
 
@@ -92,31 +167,34 @@ export async function exportElementToA4Pdf(
       );
     } else {
       const sliceHeightPx = Math.floor(usableHeightMm / mmPerPx);
-      let yOffsetPx = 0;
-      let pageIndex = 0;
+      const scaleDomToImg = containerRect.height > 0 ? imgHeightPx / containerRect.height : 2;
+      const scaledBlocks: PdfBlockBound[] = rawDomBlocks.map((b) => ({
+        top: b.top * scaleDomToImg,
+        bottom: b.bottom * scaleDomToImg,
+      }));
+      const slices = computeSmartPdfPageSlices(imgHeightPx, sliceHeightPx, scaledBlocks);
 
-      while (yOffsetPx < imgHeightPx) {
-        const currentSlicePx = Math.min(sliceHeightPx, imgHeightPx - yOffsetPx);
+      slices.forEach((slice, pageIndex) => {
         const sliceCanvas = document.createElement('canvas');
         sliceCanvas.width = imgWidthPx;
-        sliceCanvas.height = currentSlicePx;
+        sliceCanvas.height = slice.heightPx;
         const ctx = sliceCanvas.getContext('2d');
-        if (!ctx) break;
+        if (!ctx) return;
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, imgWidthPx, currentSlicePx);
+        ctx.fillRect(0, 0, imgWidthPx, slice.heightPx);
         ctx.drawImage(
           img,
           0,
-          yOffsetPx,
+          slice.startY,
           imgWidthPx,
-          currentSlicePx,
+          slice.heightPx,
           0,
           0,
           imgWidthPx,
-          currentSlicePx
+          slice.heightPx
         );
         const sliceDataUrl = sliceCanvas.toDataURL('image/png');
-        const sliceHeightMm = currentSlicePx * mmPerPx;
+        const sliceHeightMm = slice.heightPx * mmPerPx;
 
         if (pageIndex > 0) {
           pdf.addPage('a4', options.orientation);
@@ -131,10 +209,7 @@ export async function exportElementToA4Pdf(
           undefined,
           'FAST'
         );
-
-        yOffsetPx += currentSlicePx;
-        pageIndex += 1;
-      }
+      });
     }
   }
 

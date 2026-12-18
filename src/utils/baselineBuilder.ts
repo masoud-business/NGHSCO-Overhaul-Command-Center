@@ -10,6 +10,7 @@ import type {
   PlantArea,
 } from '../types/overhaul';
 import { SEED_COORDINATION_STAGES } from '../data/realDataSheet';
+import { extractHeavyActiveKeyActivities } from './analytics';
 
 export interface FreshBaselineOptions {
   projectName: string;
@@ -751,10 +752,32 @@ export function adaptDashboardFromMspXml(
     }
   }
 
-  // Optional TimephasedData weights for daily actual progression up to activeDay
+  // Optional TimephasedData weights for daily plan & daily actual progression up to activeDay
   const tpByDate = new Map<string, { planHrs: number; actualHrs: number }>();
   for (const b of meta?.dailyTimephasedBuckets ?? []) {
     tpByDate.set(b.dateJalali, { planHrs: b.planHrs, actualHrs: b.actualHrs });
+  }
+
+  // When MS Project XML includes TimephasedData planned work, preserve pre-shutdown 0% days and exact daily planned shape
+  const dailyTpPlanWeights: number[] = [];
+  for (let i = 0; i < totalTimelineDays; i++) {
+    const jDate = advanceJalaliDate(chartStart, i);
+    const tp = tpByDate.get(jDate);
+    dailyTpPlanWeights.push(tp ? Math.max(0, tp.planHrs) : 0);
+  }
+  const sumTpPlanWeights = dailyTpPlanWeights.reduce((s, w) => s + w, 0);
+  if (sumTpPlanWeights > 0 && totalBaselineHrs > 0) {
+    for (let i = 0; i < totalTimelineDays; i++) {
+      const share = dailyTpPlanWeights[i] / sumTpPlanWeights;
+      dailyPlanTotal[i] = totalBaselineHrs * share;
+      dailyPlanByDisc.Mechanical[i] = discTotals.Mechanical * share;
+      dailyPlanByDisc.Electrical[i] = discTotals.Electrical * share;
+      dailyPlanByDisc.Instrumentation[i] = discTotals.Instrumentation * share;
+      dailyPlanByDisc.Refractory[i] = discTotals.Refractory * share;
+      dailyPlanByArea.Core[i] = areaTotals.Core * share;
+      dailyPlanByArea.MHU[i] = areaTotals.MHU * share;
+      dailyPlanByArea.Utility[i] = areaTotals.Utility * share;
+    }
   }
 
   const dailyActualWeights: number[] = [];
@@ -849,7 +872,7 @@ export function adaptDashboardFromMspXml(
     const actHrsFor = (tot: number) =>
       isActualRecorded ? Math.round(tot * cumFrac) : null;
     const actPctFor = (tot: number, base: number) =>
-      isActualRecorded ? Math.round(safeDiv(tot * cumFrac, base)) : null;
+      isActualRecorded ? safeDiv(tot * cumFrac, base) : null;
 
     dataSheetRows.push({
       day,
@@ -883,8 +906,8 @@ export function adaptDashboardFromMspXml(
       corePlanHrs: Math.round(day === totalTimelineDays ? areaTotals.Core : cumArea.Core),
       mhuPlanHrs: Math.round(day === totalTimelineDays ? areaTotals.MHU : cumArea.MHU),
       utilityPlanHrs: Math.round(day === totalTimelineDays ? areaTotals.Utility : cumArea.Utility),
-      overhaulPlanPct: Math.round(cumPlanPct),
-      overhaulPlanFixPct: Math.round(cumPlanPct),
+      overhaulPlanPct: cumPlanPct,
+      overhaulPlanFixPct: cumPlanPct,
       minTemp: prevRec?.tempMin ?? 2,
       maxTemp: prevRec?.tempMax ?? 15,
       weather: prevRec?.weatherCondition ?? 'صاف',
@@ -892,16 +915,29 @@ export function adaptDashboardFromMspXml(
   }
 
   const activeDateJalali = advanceJalaliDate(chartStart, activeDay - 1);
+  const autoKeyActivities = extractHeavyActiveKeyActivities(adaptedTasks, activeDay, 10).map(
+    (item) => ({
+      id: item.id,
+      title: item.title,
+      progressPct: item.progressPct,
+      linkedTaskId: item.linkedTaskId,
+    })
+  );
   const taskMap = new Map(adaptedTasks.map((t) => [t.id, t]));
   const updatedCustomConfig = currentState.customReportConfig
     ? {
         ...currentState.customReportConfig,
         reportDateText: activeDateJalali,
-        keyActivities: currentState.customReportConfig.keyActivities.map((ka) => {
-          if (!ka.linkedTaskId) return ka;
-          const linked = taskMap.get(ka.linkedTaskId);
-          return linked ? { ...ka, progressPct: Math.round(linked.percentComplete) } : ka;
-        }),
+        keyActivities:
+          currentState.customReportConfig.dataSourceMode === 'custom_override'
+            ? currentState.customReportConfig.keyActivities.map((ka) => {
+                if (!ka.linkedTaskId) return ka;
+                const linked = taskMap.get(ka.linkedTaskId);
+                return linked ? { ...ka, progressPct: Math.round(linked.percentComplete * 10) / 10 } : ka;
+              })
+            : autoKeyActivities.length > 0
+            ? autoKeyActivities
+            : currentState.customReportConfig.keyActivities,
       }
     : undefined;
 

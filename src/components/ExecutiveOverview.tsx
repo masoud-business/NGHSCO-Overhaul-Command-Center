@@ -22,7 +22,6 @@ import {
   CheckCircle2,
   CloudSun,
   FileSpreadsheet,
-  GitBranch,
   RefreshCw,
   Users,
 } from 'lucide-react';
@@ -299,10 +298,10 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
             </div>
           </div>
 
-          {/* KPI 6: Site Weather & Inter-Unit MC Handoff Readiness */}
+          {/* KPI 6: Neyriz Site Weather & End-of-Project Forecast */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-medium truncate">{tr('شرایط جوی نی‌ریز و آمادگی تحویل', 'Neyriz Weather & Handoffs')}</span>
+              <span className="font-medium truncate">{tr('شرایط جوی و پیش‌بینی سایت نی‌ریز', 'Neyriz Site Weather')}</span>
               <div className="flex items-center gap-2 shrink-0">
                 {onNavigateCoordination && (
                   <button
@@ -310,7 +309,7 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                     onClick={onNavigateCoordination}
                     className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {tr('تحویل و هواشناسی', 'Handoff & Weather')}
+                    {tr('پیش‌بینی هوای سایت', 'Site Weather')}
                   </button>
                 )}
                 <CloudSun className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
@@ -324,23 +323,6 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
               <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
                 {tr('باد', 'Wind')} {formatNumberFa(kpis.windSpeedKmh)} km/h · {translateWeatherText(kpis.weatherCondition, lang)}
               </div>
-            </div>
-            <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-              {tr('گیت‌های تحویل MC:', 'MC Handoff Gates:')}{' '}
-              {formatNumberFa(
-                state.coordinationStages.filter((s) => s.status === 'completed').length
-              )}{' '}
-              {tr('از', 'of')} {formatNumberFa(state.coordinationStages.length)} {tr('گیت تکمیل‌شده (متوسط', 'completed (avg')}{' '}
-              {formatPercentFa(
-                state.coordinationStages.length > 0
-                  ? Math.round(
-                      state.coordinationStages.reduce((acc, s) => acc + s.progressPct, 0) /
-                        state.coordinationStages.length
-                    )
-                  : 0,
-                0
-              )}
-              )
             </div>
             <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
@@ -406,8 +388,8 @@ export const ExecutiveOverview: React.FC<ExecutiveOverviewProps> = ({
                 onClick={onNavigateCoordination}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                {tr('تحویل بین‌واحدی و آب‌وهوای سایت', 'Handoff & Site Weather')}
+                <CloudSun className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                {tr('پایش و پیش‌بینی جوی سایت', 'Site Weather Forecast')}
               </button>
             )}
           </div>

@@ -497,6 +497,202 @@ async function createServer() {
     }
   });
 
+  // Structured AI Insights route via @google/genai Interactions API
+  app.post('/api/ai/overhaul-insights', async (req, res) => {
+    try {
+      const {
+        mode,
+        targetCount,
+        lang,
+        currentReportDay,
+        reportDateJalali,
+        candidates,
+      } = (req.body ?? {}) as {
+        mode?: 'key_activities' | 'upcoming_critical';
+        targetCount?: number;
+        lang?: 'fa' | 'en';
+        currentReportDay?: number;
+        reportDateJalali?: string;
+        candidates?: Array<Record<string, unknown>>;
+      };
+
+      if (mode !== 'key_activities' && mode !== 'upcoming_critical') {
+        res.status(400).json({ error: 'حالت تحلیل درخواستی معتبر نیست.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            lang === 'en'
+              ? 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.'
+              : 'کلید GEMINI_API_KEY روی سرور تنظیم نشده است. لطفاً در بخش Settings > Secrets کلید را بررسی کنید.',
+        });
+        return;
+      }
+
+      const safeCandidates = Array.isArray(candidates) ? candidates.slice(0, 45) : [];
+      if (safeCandidates.length === 0) {
+        res.status(400).json({
+          error:
+            lang === 'en'
+              ? 'No active or critical tasks were provided for AI analysis.'
+              : 'هیچ فعالیت فعال یا بحرانی برای تحلیل هوشمند ارسال نشده است.',
+        });
+        return;
+      }
+
+      const desiredCount = targetCount === 5 ? 5 : 10;
+      const outputLang = lang === 'en' ? 'English' : 'Persian (Farsi)';
+
+      if (mode === 'key_activities') {
+        const schema = {
+          type: 'object',
+          properties: {
+            activities: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  linkedTaskId: { type: 'string' },
+                  title: { type: 'string' },
+                  progressPct: { type: 'number' },
+                  reason: { type: 'string' },
+                },
+                required: ['linkedTaskId', 'title', 'progressPct', 'reason'],
+              },
+            },
+          },
+          required: ['activities'],
+        };
+
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction: [
+            'You are a senior STO Turnaround Planning Lead for NGHSCO PERED Direct Reduction Plant.',
+            `Select the exact top ${desiredCount} most critical, highest man-hour, and currently active work packages from the provided candidate list.`,
+            `Write concise executive titles (maximum 55 characters) and a short 1-sentence reason in ${outputLang}.`,
+            'Use the exact linkedTaskId and realistic progressPct from the candidates.',
+          ].join(' '),
+          input: JSON.stringify({
+            currentReportDay: currentReportDay ?? 1,
+            reportDateJalali: reportDateJalali ?? '',
+            targetCount: desiredCount,
+            candidates: safeCandidates,
+          }),
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim() || '{}';
+        const parsed = JSON.parse(rawJson) as {
+          activities?: Array<{
+            linkedTaskId: string;
+            title: string;
+            progressPct: number;
+            reason: string;
+          }>;
+        };
+        const list = Array.isArray(parsed.activities) ? parsed.activities.slice(0, desiredCount) : [];
+        if (list.length === 0) {
+          res.status(502).json({
+            error:
+              lang === 'en'
+                ? 'Empty structured list returned by Gemini.'
+                : 'پاسخ ساختاریافته خالی از مدل هوش مصنوعی دریافت شد.',
+          });
+          return;
+        }
+        res.json({ mode, model: 'gemini-4-hydrogen', activities: list });
+        return;
+      }
+
+      const criticalSchema = {
+        type: 'object',
+        properties: {
+          summary: { type: 'string' },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                wbs: { type: 'string' },
+                title: { type: 'string' },
+                urgency: { type: 'string' },
+                riskReason: { type: 'string' },
+                recommendedAction: { type: 'string' },
+                owner: { type: 'string' },
+              },
+              required: ['wbs', 'title', 'urgency', 'riskReason', 'recommendedAction', 'owner'],
+            },
+          },
+        },
+        required: ['summary', 'items'],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        system_instruction: [
+          'You are a senior STO Turnaround & Critical Path Risk Engineer for NGHSCO PERED DRI plant.',
+          `Analyze the upcoming critical and near-critical activities and respond in ${outputLang}.`,
+          'Identify bottlenecks, float depletion risks, overdue/near-deadline items, and actionable field mitigations for the next 72 hours.',
+          'Keep urgency as one of: بحرانی فوری / در آستانه بحرانی / پایش ویژه (or Critical / Near-Critical / Watchlist if English).',
+        ].join(' '),
+        input: JSON.stringify({
+          currentReportDay: currentReportDay ?? 1,
+          reportDateJalali: reportDateJalali ?? '',
+          upcomingCandidates: safeCandidates,
+        }),
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: criticalSchema,
+        },
+      });
+
+      const rawJson = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(rawJson) as {
+        summary?: string;
+        items?: Array<{
+          wbs: string;
+          title: string;
+          urgency: string;
+          riskReason: string;
+          recommendedAction: string;
+          owner: string;
+        }>;
+      };
+      if (!parsed.summary && (!parsed.items || parsed.items.length === 0)) {
+        res.status(502).json({
+          error:
+            lang === 'en'
+              ? 'Empty structured analysis returned by Gemini.'
+              : 'تحلیل ساختاریافته خالی از مدل دریافت شد.',
+        });
+        return;
+      }
+      res.json({
+        mode,
+        model: 'gemini-4-hydrogen',
+        summary: parsed.summary ?? '',
+        items: Array.isArray(parsed.items) ? parsed.items : [],
+      });
+    } catch (err) {
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? `خطا در فراخوانی Gemini API: ${err.message}`
+            : 'خطا در تحلیل هوشمند فعالیت‌ها.',
+      });
+    }
+  });
+
   // Live Neyriz weather & end-of-project forecast endpoint
   app.get('/api/weather/neyriz', async (req, res) => {
     const startJalali =

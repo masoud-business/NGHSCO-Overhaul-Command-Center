@@ -295,10 +295,11 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
   const taskBlocks = tasksScope.match(/<Task\b[^>]*>[\s\S]*?<\/Task>/gi) ?? [];
 
   const rawRows: Record<string, unknown>[] = [];
-  let totalBaselineHours = 0;
-  let totalActualHours = 0;
+  let totalBaselineHoursExact = 0;
+  let totalActualHoursExact = 0;
   let milestoneCount = 0;
   let criticalCount = 0;
+  let deactivatedCount = 0;
   let missingSupervisorsCount = 0;
   let missingHeadcountCount = 0;
   let minJalaliStart = '';
@@ -311,6 +312,8 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     startMs: number | null;
     finishMs: number | null;
     isMilestone: boolean;
+    baselineExact: number;
+    actualExact: number;
   }> = [];
 
   for (const block of taskBlocks) {
@@ -327,19 +330,28 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     const rawName = getDirectTag(cleanBlock, 'Name').replace(/\u202B|\u202C|\u200F/g, '').trim();
     if (!rawName || summary === '1') continue;
 
+    // Exclude deactivated MSP tasks (<Active>0</Active>) so Work totals match MS Project summary & column sums
+    if (getDirectTag(cleanBlock, 'Active') === '0') {
+      deactivatedCount += 1;
+      continue;
+    }
+
     const isMilestone = getDirectTag(cleanBlock, 'Milestone') === '1';
     if (isMilestone) milestoneCount += 1;
 
     const wbs = getDirectTag(cleanBlock, 'WBS') || getDirectTag(cleanBlock, 'OutlineNumber') || '';
+    // Prefer live MSP <Work> (includes added tasks and revised scope) before falling back to <Baseline>
     const baselineWorkTag =
-      getDirectTag(baselineBlock, 'Work') ||
+      getDirectTag(cleanBlock, 'Work') ||
       getDirectTag(cleanBlock, 'BaselineWork') ||
-      getDirectTag(cleanBlock, 'Work');
-    const baselineHrs = parseWorkHours(baselineWorkTag);
-    totalBaselineHours += baselineHrs;
+      getDirectTag(baselineBlock, 'Work');
+    const baselineHrsExact = parseWorkHoursExact(baselineWorkTag);
+    const baselineHrs = Math.round(baselineHrsExact);
+    totalBaselineHoursExact += baselineHrsExact;
 
     const actualWorkTag = getDirectTag(cleanBlock, 'ActualWork');
-    const actualHrs = parseWorkHours(actualWorkTag);
+    const actualHrsExact = parseWorkHoursExact(actualWorkTag);
+    const actualHrs = Math.round(actualHrsExact);
 
     const startIso = getDirectTag(cleanBlock, 'Start') || getDirectTag(baselineBlock, 'Start');
     const finishIso = getDirectTag(cleanBlock, 'Finish') || getDirectTag(baselineBlock, 'Finish');
@@ -399,13 +411,15 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
     }
 
     const pctRaw =
-      getDirectTag(cleanBlock, 'PercentComplete') ||
-      getDirectTag(cleanBlock, 'PercentWorkComplete') ||
+      (baselineHrsExact > 0
+        ? getDirectTag(cleanBlock, 'PercentWorkComplete') || getDirectTag(cleanBlock, 'PercentComplete')
+        : getDirectTag(cleanBlock, 'PercentComplete') || getDirectTag(cleanBlock, 'PercentWorkComplete')) ||
       extPct ||
       '0';
     const pctNum = parsePercent(pctRaw);
-    totalActualHours +=
-      actualHrs > 0 ? actualHrs : Math.round((baselineHrs * pctNum) / 100);
+    const effectiveActualExact =
+      actualHrsExact > 0 ? actualHrsExact : (baselineHrsExact * pctNum) / 100;
+    totalActualHoursExact += effectiveActualExact;
 
     const discipline = extDiscipline
       ? normalizeDiscipline(extDiscipline)
@@ -423,6 +437,8 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       startMs,
       finishMs,
       isMilestone,
+      baselineExact: baselineHrsExact,
+      actualExact: effectiveActualExact,
       row: {
         WBS: wbs,
         'Task Name': rawName,
@@ -430,7 +446,7 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
         Area: area,
         'Baseline Work': baselineHrs,
         'Actual Work': actualHrs,
-        '% Complete': parsePercent(pctRaw),
+        '% Complete': pctNum,
         Start: jalaliStart || (startIso ? gregorianIsoToJalali(startIso) : null) || startIso.slice(0, 10),
         Finish: jalaliFinish || (finishIso ? gregorianIsoToJalali(finishIso) : null) || finishIso.slice(0, 10),
         Critical: criticalFlag ? 'Yes' : 'No',
@@ -438,9 +454,21 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
         __responsible: extSupervisor || assignedNames[0] || '',
         __notes: combinedNotes,
         __isMilestone: isMilestone,
+        __exactActualProvided: true,
       },
     });
   }
+
+  const totalBaselineHours = Math.round(totalBaselineHoursExact);
+  const totalActualHours = Math.round(totalActualHoursExact);
+  const reconciledBaselines = reconcileIntegerTotals(
+    tempTasks.map((t) => t.baselineExact),
+    totalBaselineHours
+  );
+  const reconciledActuals = reconcileIntegerTotals(
+    tempTasks.map((t) => t.actualExact),
+    totalActualHours
+  );
 
   const originMs = projectStartMs ?? earliestStartMs;
   const maxDuration =
@@ -449,7 +477,7 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       ? Math.max(1, Math.min(60, Math.round((latestFinishMs - originMs) / 86400000) + 1))
       : 20);
 
-  for (const item of tempTasks) {
+  tempTasks.forEach((item, idx) => {
     let startDay = 1;
     let finishDay = maxDuration;
     if (originMs !== null && item.startMs !== null) {
@@ -469,11 +497,13 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
 
     rawRows.push({
       ...item.row,
+      'Baseline Work': reconciledBaselines[idx] ?? item.row['Baseline Work'],
+      'Actual Work': reconciledActuals[idx] ?? item.row['Actual Work'],
       __startDay: startDay,
       __finishDay: finishDay,
       __totalDurationDays: maxDuration,
     });
-  }
+  });
 
   const resourcesFound = Array.from(resourceByUid.values())
     .filter((r) => r.name.length > 0)
@@ -527,12 +557,36 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       totalActualHours,
       milestoneCount,
       criticalCount,
+      deactivatedCount,
       missingSupervisorsCount,
       missingHeadcountCount,
       resourcesFound,
       dailyTimephasedBuckets,
     },
   };
+}
+
+function reconcileIntegerTotals(exactValues: number[], targetTotal: number): number[] {
+  const floored = exactValues.map((v) => Math.max(0, Math.floor(v + 1e-9)));
+  let diff = targetTotal - floored.reduce((s, n) => s + n, 0);
+  if (diff === 0 || exactValues.length === 0) return floored;
+
+  const ranked = exactValues
+    .map((v, idx) => ({ idx, frac: v - Math.floor(v + 1e-9), val: v }))
+    .sort((a, b) => (diff > 0 ? b.frac - a.frac : a.frac - b.frac));
+
+  const out = [...floored];
+  for (let i = 0; i < ranked.length && diff !== 0; i += 1) {
+    const k = ranked[i].idx;
+    if (diff > 0 && ranked[i].val > 0) {
+      out[k] += 1;
+      diff -= 1;
+    } else if (diff < 0 && out[k] > 0) {
+      out[k] -= 1;
+      diff += 1;
+    }
+  }
+  return out;
 }
 
 function inferDisciplineFromText(text: string): Discipline {
@@ -692,8 +746,11 @@ export function convertMappedRowsToTasks(
       mapping.percentComplete ? row[mapping.percentComplete] : 0
     );
     const parsedActualWork = parseWorkHours(mapping.actualWork ? row[mapping.actualWork] : 0);
-    const actualWork =
-      parsedActualWork > 0 ? parsedActualWork : Math.round((baselineWork * percentComplete) / 100);
+    const actualWork = row.__exactActualProvided
+      ? parsedActualWork
+      : parsedActualWork > 0
+      ? parsedActualWork
+      : Math.round((baselineWork * percentComplete) / 100);
 
     const startDateStr = String(mapping.start ? row[mapping.start] ?? '' : '').trim() || '1405/10/01';
     const finishDateStr = String(mapping.finish ? row[mapping.finish] ?? '' : '').trim() || '1405/10/15';
