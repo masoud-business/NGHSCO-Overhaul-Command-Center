@@ -604,6 +604,9 @@ export interface FullMspSyncOptions {
       planHrs: number;
       actualHrs: number;
     }>;
+    dailyTimephasedByDisc?: Record<string, Record<string, number>>;
+    dailyTimephasedByArea?: Record<string, Record<string, number>>;
+    minutesPerDay?: number;
   };
   overrideReportDay?: number;
 }
@@ -651,6 +654,16 @@ export function adaptDashboardFromMspXml(
     )
   );
 
+  const hasTp4ByDisc =
+    Boolean(meta?.dailyTimephasedByDisc) &&
+    Object.values(meta?.dailyTimephasedByDisc ?? {}).some((dayMap) =>
+      Object.values(dayMap).some((v) => v > 0)
+    );
+  const useExactTaskTpPlan =
+    hasTp4ByDisc &&
+    options.overrideReportDay === undefined &&
+    meta?.detectedReportDay === activeDay;
+
   // Recompute per-task plannedPercentAtDay10 at activeDay so task table & KPIs match activeDay
   const adaptedTasks: OverhaulTask[] = syncedTasks.map((t) => {
     const startDay = Math.max(1, Math.min(totalTimelineDays, Math.round(t.startDay || 1)));
@@ -658,10 +671,16 @@ export function adaptDashboardFromMspXml(
       startDay,
       Math.min(totalTimelineDays, Math.round(t.finishDay || startDay))
     );
-    const span = Math.max(1, finishDay - startDay + 1);
-    const elapsed = Math.max(0, Math.min(span, activeDay - startDay + 1));
+    const effStart = t.baselineStartDay ?? startDay;
+    const effFinish = Math.max(effStart, t.baselineFinishDay ?? finishDay);
+    const span = Math.max(1, effFinish - effStart + 1);
+    const elapsed = Math.max(0, Math.min(span, activeDay - effStart + 1));
+    const linearPlanned =
+      activeDay < effStart ? 0 : activeDay >= effFinish ? 100 : Math.round((elapsed / span) * 100);
     const plannedAtActive =
-      activeDay < startDay ? 0 : activeDay >= finishDay ? 100 : Math.round((elapsed / span) * 100);
+      useExactTaskTpPlan && Number.isFinite(t.plannedPercentAtDay10)
+        ? t.plannedPercentAtDay10
+        : linearPlanned;
 
     const status =
       t.percentComplete >= 100
@@ -758,7 +777,8 @@ export function adaptDashboardFromMspXml(
     tpByDate.set(b.dateJalali, { planHrs: b.planHrs, actualHrs: b.actualHrs });
   }
 
-  // When MS Project XML includes TimephasedData planned work, preserve pre-shutdown 0% days and exact daily planned shape
+  // When MS Project XML includes TimephasedData planned work, preserve pre-shutdown 0% days and exact daily planned shape.
+  // CRITICAL: Use each discipline's and area's OWN TimephasedData Type=4 curve (never overwrite with aggregate share!).
   const dailyTpPlanWeights: number[] = [];
   for (let i = 0; i < totalTimelineDays; i++) {
     const jDate = advanceJalaliDate(chartStart, i);
@@ -770,15 +790,44 @@ export function adaptDashboardFromMspXml(
     for (let i = 0; i < totalTimelineDays; i++) {
       const share = dailyTpPlanWeights[i] / sumTpPlanWeights;
       dailyPlanTotal[i] = totalBaselineHrs * share;
-      dailyPlanByDisc.Mechanical[i] = discTotals.Mechanical * share;
-      dailyPlanByDisc.Electrical[i] = discTotals.Electrical * share;
-      dailyPlanByDisc.Instrumentation[i] = discTotals.Instrumentation * share;
-      dailyPlanByDisc.Refractory[i] = discTotals.Refractory * share;
-      dailyPlanByArea.Core[i] = areaTotals.Core * share;
-      dailyPlanByArea.MHU[i] = areaTotals.MHU * share;
-      dailyPlanByArea.Utility[i] = areaTotals.Utility * share;
     }
   }
+
+  const applyPerGroupTpWeights = (
+    targetMap: Record<string, number[]>,
+    totalsMap: Record<string, number>,
+    tpSource?: Record<string, Record<string, number>>
+  ) => {
+    for (const key of Object.keys(targetMap)) {
+      const total = totalsMap[key] ?? 0;
+      const dayMap = tpSource?.[key];
+      if (dayMap && total > 0) {
+        const wts: number[] = [];
+        for (let i = 0; i < totalTimelineDays; i++) {
+          const jDate = advanceJalaliDate(chartStart, i);
+          wts.push(Math.max(0, dayMap[jDate] ?? 0));
+        }
+        const sumW = wts.reduce((s, w) => s + w, 0);
+        if (sumW > 0) {
+          for (let i = 0; i < totalTimelineDays; i++) {
+            targetMap[key][i] = total * (wts[i] / sumW);
+          }
+          continue;
+        }
+      }
+      // Fallback: keep this group's own schedule-derived daily shape normalized to group total
+      const existingSum = targetMap[key].reduce((s, v) => s + v, 0);
+      if (existingSum > 0 && total > 0) {
+        const factor = total / existingSum;
+        for (let i = 0; i < totalTimelineDays; i++) {
+          targetMap[key][i] = targetMap[key][i] * factor;
+        }
+      }
+    }
+  };
+
+  applyPerGroupTpWeights(dailyPlanByDisc, discTotals, meta?.dailyTimephasedByDisc);
+  applyPerGroupTpWeights(dailyPlanByArea, areaTotals, meta?.dailyTimephasedByArea);
 
   const dailyActualWeights: number[] = [];
   for (let i = 0; i < activeDay; i++) {

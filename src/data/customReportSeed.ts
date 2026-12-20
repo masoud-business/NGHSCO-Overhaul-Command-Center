@@ -46,6 +46,11 @@ export function createDefaultCustomReportConfig(
     manualCumulativeHours: 2392,
     manualTempMax: 14,
     manualTempMin: 0,
+    exportSections: {
+      includeMainSheet: true,
+      includeUpcomingAttention: true,
+      includeAiLookahead: true,
+    },
     keyActivities: [
       { id: 'KA-1', title: 'تخلیه و سرد شدن کوره', progressPct: 100 },
       { id: 'KA-2', title: 'تعویض درام ها و بلت های معیوب خطوط MHU', progressPct: 15 },

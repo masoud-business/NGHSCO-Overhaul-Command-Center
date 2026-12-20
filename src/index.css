@@ -101,21 +101,50 @@
   body {
     background: #ffffff !important;
     color: #0f172a !important;
-    font-size: 13px !important;
+    font-size: 12px !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  body > div,
+  main {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
   }
 
   .print-sheet {
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 8px !important;
     width: 100% !important;
     max-width: none !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
+
+  .print-custom-grid-12 {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  .print-col-span-3 { grid-column: span 3 / span 3 !important; }
+  .print-col-span-4 { grid-column: span 4 / span 4 !important; }
+  .print-col-span-5 { grid-column: span 5 / span 5 !important; }
+  .print-col-span-6 { grid-column: span 6 / span 6 !important; }
+  .print-col-span-7 { grid-column: span 7 / span 7 !important; }
+  .print-col-span-8 { grid-column: span 8 / span 8 !important; }
+  .print-col-span-12 { grid-column: span 12 / span 12 !important; }
 
   .print-break-avoid {
     break-inside: avoid;
@@ -127,3 +156,4 @@
     page-break-before: always;
   }
 }
+

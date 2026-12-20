@@ -220,6 +220,8 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
   const projectStartMs = parseIsoDayMs(projectStartIso);
   const projectFinishMs = parseIsoDayMs(projectFinishIso);
   const statusDateMs = parseIsoDayMs(statusDateIso);
+  const minutesPerDayRaw = parseFloat(getDirectTag(projectHeader, 'MinutesPerDay'));
+  const minutesPerDay = Number.isFinite(minutesPerDayRaw) && minutesPerDayRaw > 0 ? minutesPerDayRaw : 480;
   const computedDurationDays =
     projectStartMs !== null && projectFinishMs !== null && projectFinishMs >= projectStartMs
       ? Math.max(1, Math.min(60, Math.round((projectFinishMs - projectStartMs) / 86400000) + 1))
@@ -258,6 +260,7 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
   const assignMatch = xmlText.match(/<Assignments>[\s\S]*?<\/Assignments>/i);
   const taskResourcesMap = new Map<string, Set<string>>();
   const tpByIsoDate = new Map<string, { planHrs: number; actualHrs: number }>();
+  const taskTp4Daily = new Map<string, Map<string, number>>();
   if (assignMatch) {
     for (const aBlock of assignMatch[0].match(/<Assignment\b[^>]*>[\s\S]*?<\/Assignment>/gi) ?? []) {
       const taskUid = getDirectTag(aBlock, 'TaskUID');
@@ -272,7 +275,17 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
         if (hrs <= 0) continue;
         const bucket = tpByIsoDate.get(tpDateIso) ?? { planHrs: 0, actualHrs: 0 };
         if (tpType === '2') bucket.actualHrs += hrs;
-        else bucket.planHrs += hrs;
+        else {
+          bucket.planHrs += hrs;
+          if (taskUid) {
+            let tMap = taskTp4Daily.get(taskUid);
+            if (!tMap) {
+              tMap = new Map();
+              taskTp4Daily.set(taskUid, tMap);
+            }
+            tMap.set(tpDateIso, (tMap.get(tpDateIso) ?? 0) + hrs);
+          }
+        }
         tpByIsoDate.set(tpDateIso, bucket);
       }
 
@@ -307,13 +320,35 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
   let earliestStartMs = projectStartMs;
   let latestFinishMs = projectFinishMs;
 
+  const statusIsoDateStr = statusDateIso ? statusDateIso.slice(0, 10) : '';
+  const tpPlanByDisc: Record<string, Record<string, number>> = {
+    Mechanical: {},
+    Electrical: {},
+    Instrumentation: {},
+    Refractory: {},
+  };
+  const tpPlanByArea: Record<string, Record<string, number>> = {
+    Core: {},
+    MHU: {},
+    Utility: {},
+  };
+
   const tempTasks: Array<{
+    uid: string;
     row: Record<string, unknown>;
     startMs: number | null;
     finishMs: number | null;
+    baselineStartMs: number | null;
+    baselineFinishMs: number | null;
     isMilestone: boolean;
     baselineExact: number;
     actualExact: number;
+    critical: boolean;
+    pctNum: number;
+    totalSlackHours?: number;
+    freeSlackHours?: number;
+    predecessorUids: string[];
+    tpPlannedPctAtStatus?: number;
   }> = [];
 
   for (const block of taskBlocks) {
@@ -355,13 +390,35 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
 
     const startIso = getDirectTag(cleanBlock, 'Start') || getDirectTag(baselineBlock, 'Start');
     const finishIso = getDirectTag(cleanBlock, 'Finish') || getDirectTag(baselineBlock, 'Finish');
+    const baselineStartIso = getDirectTag(baselineBlock, 'Start');
+    const baselineFinishIso = getDirectTag(baselineBlock, 'Finish');
     const startMs = parseIsoDayMs(startIso);
     const finishMs = parseIsoDayMs(finishIso);
+    const baselineStartMs = parseIsoDayMs(baselineStartIso);
+    const baselineFinishMs = parseIsoDayMs(baselineFinishIso);
     if (startMs !== null && (earliestStartMs === null || startMs < earliestStartMs)) {
       earliestStartMs = startMs;
     }
     if (finishMs !== null && (latestFinishMs === null || finishMs > latestFinishMs)) {
       latestFinishMs = finishMs;
+    }
+
+    const totalSlackRaw = getDirectTag(cleanBlock, 'TotalSlack');
+    const freeSlackRaw = getDirectTag(cleanBlock, 'FreeSlack');
+    const totalSlackHours =
+      totalSlackRaw !== '' && Number.isFinite(parseFloat(totalSlackRaw))
+        ? Math.round((parseFloat(totalSlackRaw) / 600) * 10) / 10
+        : undefined;
+    const freeSlackHours =
+      freeSlackRaw !== '' && Number.isFinite(parseFloat(freeSlackRaw))
+        ? Math.round((parseFloat(freeSlackRaw) / 600) * 10) / 10
+        : undefined;
+
+    const predecessorUids: string[] = [];
+    for (const pm of cleanBlock.matchAll(
+      /<PredecessorLink\b[^>]*>[\s\S]*?<PredecessorUID>(\d+)<\/PredecessorUID>[\s\S]*?<\/PredecessorLink>/gi
+    )) {
+      if (pm[1] && pm[1] !== '0') predecessorUids.push(pm[1]);
     }
 
     const criticalFlag = getDirectTag(cleanBlock, 'Critical') === '1';
@@ -433,12 +490,41 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
         ? assignedNames.join('، ')
         : combinedNotes || 'تخصیص‌یافته در MSP';
 
+    // Accumulate task-level TimephasedData Type=4 (Baseline Work) by discipline & area
+    let tpPlannedPctAtStatus: number | undefined;
+    const taskTpMap = taskTp4Daily.get(uid);
+    if (taskTpMap && taskTpMap.size > 0) {
+      let tpTotal = 0;
+      let tpUpToStatus = 0;
+      for (const [dIso, hrs] of taskTpMap.entries()) {
+        tpTotal += hrs;
+        if (statusIsoDateStr && dIso <= statusIsoDateStr) {
+          tpUpToStatus += hrs;
+        }
+        const jDate = gregorianIsoToJalali(dIso) ?? dIso;
+        tpPlanByDisc[discipline][jDate] = (tpPlanByDisc[discipline][jDate] ?? 0) + hrs;
+        tpPlanByArea[area][jDate] = (tpPlanByArea[area][jDate] ?? 0) + hrs;
+      }
+      if (statusIsoDateStr && tpTotal > 0) {
+        tpPlannedPctAtStatus = Math.max(0, Math.min(100, Math.round((tpUpToStatus / tpTotal) * 1000) / 10));
+      }
+    }
+
     tempTasks.push({
+      uid,
       startMs,
       finishMs,
+      baselineStartMs,
+      baselineFinishMs,
       isMilestone,
       baselineExact: baselineHrsExact,
       actualExact: effectiveActualExact,
+      critical: criticalFlag,
+      pctNum,
+      totalSlackHours,
+      freeSlackHours,
+      predecessorUids,
+      tpPlannedPctAtStatus,
       row: {
         WBS: wbs,
         'Task Name': rawName,
@@ -477,6 +563,22 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       ? Math.max(1, Math.min(60, Math.round((latestFinishMs - originMs) / 86400000) + 1))
       : 20);
 
+  // Build reverse dependency map (PredecessorUID -> direct incomplete successors)
+  const taskByUid = new Map(tempTasks.map((t) => [t.uid, t]));
+  const successorsByPred = new Map<string, Set<string>>();
+  for (const t of tempTasks) {
+    if (t.pctNum >= 100) continue;
+    for (const predUid of t.predecessorUids) {
+      if (!taskByUid.has(predUid)) continue;
+      let set = successorsByPred.get(predUid);
+      if (!set) {
+        set = new Set();
+        successorsByPred.set(predUid, set);
+      }
+      set.add(t.uid);
+    }
+  }
+
   tempTasks.forEach((item, idx) => {
     let startDay = 1;
     let finishDay = maxDuration;
@@ -495,13 +597,47 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       finishDay = startDay;
     }
 
+    let baselineStartDay: number | undefined;
+    let baselineFinishDay: number | undefined;
+    if (originMs !== null && item.baselineStartMs !== null) {
+      baselineStartDay = Math.max(
+        1,
+        Math.min(maxDuration, Math.floor((item.baselineStartMs - originMs) / 86400000) + 1)
+      );
+    }
+    if (originMs !== null && item.baselineFinishMs !== null) {
+      baselineFinishDay = Math.max(
+        baselineStartDay ?? 1,
+        Math.min(maxDuration, Math.floor((item.baselineFinishMs - originMs) / 86400000) + 1)
+      );
+    }
+
+    const directSuccs = successorsByPred.get(item.uid);
+    let feedsCriticalCount = 0;
+    const downstreamCount = directSuccs ? directSuccs.size : 0;
+    if (directSuccs) {
+      for (const sUid of directSuccs) {
+        const succ = taskByUid.get(sUid);
+        if (succ && (succ.critical || (succ.totalSlackHours !== undefined && succ.totalSlackHours <= 0))) {
+          feedsCriticalCount += 1;
+        }
+      }
+    }
+
     rawRows.push({
       ...item.row,
       'Baseline Work': reconciledBaselines[idx] ?? item.row['Baseline Work'],
       'Actual Work': reconciledActuals[idx] ?? item.row['Actual Work'],
       __startDay: startDay,
       __finishDay: finishDay,
+      __baselineStartDay: baselineStartDay,
+      __baselineFinishDay: baselineFinishDay,
       __totalDurationDays: maxDuration,
+      __totalSlackHours: item.totalSlackHours,
+      __freeSlackHours: item.freeSlackHours,
+      __feedsCriticalCount: feedsCriticalCount,
+      __downstreamCount: downstreamCount,
+      __tpPlannedPctAtStatus: item.tpPlannedPctAtStatus,
     });
   });
 
@@ -562,6 +698,9 @@ export function parseMspXmlText(xmlText: string, fileName: string): MspImportPre
       missingHeadcountCount,
       resourcesFound,
       dailyTimephasedBuckets,
+      dailyTimephasedByDisc: tpPlanByDisc,
+      dailyTimephasedByArea: tpPlanByArea,
+      minutesPerDay,
     },
   };
 }
@@ -765,8 +904,38 @@ export function convertMappedRowsToTasks(
       metaFinishDay ??
       existing?.finishDay ??
       Math.max(startDay, extractDayFromJalali(finishDateStr, Math.min(20, startDay + 1)));
+    const metaPlannedAtStatus =
+      typeof row.__tpPlannedPctAtStatus === 'number' && Number.isFinite(row.__tpPlannedPctAtStatus)
+        ? row.__tpPlannedPctAtStatus
+        : undefined;
     const plannedPercentAtDay10 =
-      existing?.plannedPercentAtDay10 ?? estimatePlannedPctAtDay10(startDay, finishDay);
+      metaPlannedAtStatus ??
+      existing?.plannedPercentAtDay10 ??
+      estimatePlannedPctAtDay10(startDay, finishDay);
+    const totalSlackHours =
+      typeof row.__totalSlackHours === 'number' && Number.isFinite(row.__totalSlackHours)
+        ? row.__totalSlackHours
+        : existing?.totalSlackHours;
+    const freeSlackHours =
+      typeof row.__freeSlackHours === 'number' && Number.isFinite(row.__freeSlackHours)
+        ? row.__freeSlackHours
+        : existing?.freeSlackHours;
+    const feedsCriticalCount =
+      typeof row.__feedsCriticalCount === 'number' && Number.isFinite(row.__feedsCriticalCount)
+        ? row.__feedsCriticalCount
+        : existing?.feedsCriticalCount;
+    const downstreamCount =
+      typeof row.__downstreamCount === 'number' && Number.isFinite(row.__downstreamCount)
+        ? row.__downstreamCount
+        : existing?.downstreamCount;
+    const baselineStartDay =
+      typeof row.__baselineStartDay === 'number' && Number.isFinite(row.__baselineStartDay)
+        ? row.__baselineStartDay
+        : existing?.baselineStartDay;
+    const baselineFinishDay =
+      typeof row.__baselineFinishDay === 'number' && Number.isFinite(row.__baselineFinishDay)
+        ? row.__baselineFinishDay
+        : existing?.baselineFinishDay;
 
     const mspOriginal = {
       taskName,
@@ -820,6 +989,12 @@ export function convertMappedRowsToTasks(
       correctiveAction: existing?.correctiveAction ?? 'پایش روزانه در جلسه هماهنگی اورهال',
       isManualOverride: false,
       overriddenFields: [],
+      totalSlackHours,
+      freeSlackHours,
+      feedsCriticalCount,
+      downstreamCount,
+      baselineStartDay,
+      baselineFinishDay,
       mspOriginal,
     });
   });

@@ -84,6 +84,34 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
     variance: a.variancePct,
   }));
 
+  const liveRadarSeries = useMemo(
+    () => [
+      ...disciplines.map((d) => ({
+        subject: getDisciplineLabel(d.key as Discipline, lang),
+        group: 'discipline' as const,
+        actualPct: d.actualPct,
+        planPct: d.plannedPct,
+        variancePct: d.variancePct,
+      })),
+      ...areas.map((a) => ({
+        subject: isEn ? `Area: ${a.key}` : `ناحیه ${a.key}`,
+        group: 'area' as const,
+        actualPct: a.actualPct,
+        planPct: a.plannedPct,
+        variancePct: a.variancePct,
+      })),
+    ],
+    [disciplines, areas, lang, isEn]
+  );
+
+  const radarMaxVal = useMemo(() => {
+    const peak = Math.max(
+      20,
+      ...liveRadarSeries.flatMap((p) => [p.planPct, p.actualPct])
+    );
+    return Math.min(100, Math.ceil((peak + 10) / 10) * 10);
+  }, [liveRadarSeries]);
+
   const getHeatCellClasses = (variance: number) => {
     if (variance >= 0) {
       return 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200';
@@ -115,19 +143,19 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               {tr(
-                `مقایسه هم‌زمان ۴ گرایش تخصصی و ۳ ناحیه کارخانه بر اساس شیت Data (روز ${formatNumberFa(dsSnap.activeDay)})`,
-                `Simultaneous view across 4 disciplines & 3 plant areas from Data Sheet (Day ${formatNumberFa(dsSnap.activeDay)})`
+                `مقایسه هم‌زمان درصد برنامه اختصاصی و واقعی ۴ گرایش تخصصی و ۳ ناحیه بر اساس WBS زنده (روز ${formatNumberFa(filters.reportDay)})`,
+                `Distinct per-discipline & per-area planned vs actual progress from live WBS (Day ${formatNumberFa(filters.reportDay)})`
               )}
             </p>
           </div>
           <div className="h-[290px] w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
-              <RadarChart cx="50%" cy="50%" outerRadius="72%" data={dsSnap.radarSeries}>
+              <RadarChart cx="50%" cy="50%" outerRadius="72%" data={liveRadarSeries}>
                 <PolarGrid stroke={gridColor} />
                 <PolarAngleAxis dataKey="subject" tick={{ fill: axisColor, fontSize: 11 }} />
                 <PolarRadiusAxis
                   angle={30}
-                  domain={[0, 100]}
+                  domain={[0, radarMaxVal]}
                   tick={{ fill: axisColor, fontSize: 10 }}
                   tickFormatter={(v) => `${toPersianDigits(v)}%`}
                 />
@@ -147,7 +175,7 @@ export const MatrixAnalytics: React.FC<MatrixAnalyticsProps> = ({
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                 <Radar
-                  name={tr('برنامه (%)', 'Plan (%)')}
+                  name={tr('برنامه اختصاصی (%)', 'Plan (%)')}
                   dataKey="planPct"
                   stroke="#64748B"
                   fill="#94A3B8"

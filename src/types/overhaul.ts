@@ -139,6 +139,17 @@ export interface OverhaulTask {
   correctiveAction: string;
   isManualOverride: boolean;
   overriddenFields: string[];
+  /** Total float/slack in working hours parsed from MS Project XML (<TotalSlack>) */
+  totalSlackHours?: number;
+  /** Free float/slack in working hours parsed from MS Project XML (<FreeSlack>) */
+  freeSlackHours?: number;
+  /** Count of direct incomplete critical successors that depend on this task */
+  feedsCriticalCount?: number;
+  /** Total direct incomplete downstream successor links */
+  downstreamCount?: number;
+  /** MS Project task-level baseline dates when present (<Baseline><Start>/<Finish>) */
+  baselineStartDay?: number;
+  baselineFinishDay?: number;
   mspOriginal?: MspOriginalSnapshot;
 }
 
@@ -262,6 +273,49 @@ export interface CustomReportRiskItem {
   color: string;
 }
 
+export interface CustomReportDisciplineOverride {
+  key: Discipline;
+  actualPct: number;
+  actualHrs: number;
+  planHrs: number;
+}
+
+export interface CustomReportAreaOverride {
+  key: PlantArea;
+  actualHrs: number;
+  forecastTotalHrs: number;
+}
+
+export interface CustomReportChartPointOverride {
+  day: number;
+  dateJalali: string;
+  planPct: number;
+  actualPct: number | null;
+  variance: number | null;
+}
+
+export interface CustomReportUpcomingOverride {
+  id: string;
+  wbs: string;
+  taskName: string;
+  discipline: Discipline;
+  area: PlantArea;
+  remainingHours: number;
+  baselineWork: number;
+  percentComplete: number;
+  plannedPercent: number;
+  finishDateStr: string;
+  statusLabel: string;
+  totalSlackHours?: number;
+  feedsCriticalCount?: number;
+}
+
+export interface CustomReportExportSections {
+  includeMainSheet: boolean;
+  includeUpcomingAttention: boolean;
+  includeAiLookahead: boolean;
+}
+
 export interface CustomReportConfig {
   reportTitle: string;
   companySubtitle: string;
@@ -274,9 +328,16 @@ export interface CustomReportConfig {
   widgetOrder: CustomReportWidgetId[];
   widgetTitles: Record<CustomReportWidgetId, string>;
   manualOverhaulPct: number;
+  manualPlannedPct?: number;
+  manualVariancePct?: number;
   manualCumulativeHours: number;
   manualTempMax: number;
   manualTempMin: number;
+  manualDisciplines?: CustomReportDisciplineOverride[];
+  manualAreas?: CustomReportAreaOverride[];
+  manualChartPoints?: CustomReportChartPointOverride[];
+  manualUpcomingItems?: CustomReportUpcomingOverride[];
+  exportSections?: CustomReportExportSections;
   keyActivities: CustomReportKeyActivity[];
   dailyRisks: CustomReportRiskItem[];
 }
@@ -363,5 +424,8 @@ export interface MspImportPreview {
       planHrs: number;
       actualHrs: number;
     }>;
+    dailyTimephasedByDisc?: Record<string, Record<string, number>>;
+    dailyTimephasedByArea?: Record<string, Record<string, number>>;
+    minutesPerDay?: number;
   };
 }

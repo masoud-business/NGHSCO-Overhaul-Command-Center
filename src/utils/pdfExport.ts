@@ -219,3 +219,157 @@ export async function exportElementToA4Pdf(
   pdf.save(safeName);
   return safeName;
 }
+
+export interface MultiPagePdfSection {
+  element: HTMLElement;
+  fitSinglePage?: boolean;
+  avoidBreakSelector?: string;
+}
+
+/**
+ * Exports multiple DOM sections sequentially into a single clean A4 PDF deck.
+ * Each section starts on its own page, preventing dashboard squishing or table clipping.
+ */
+export async function exportMultiPageElementsToA4Pdf(
+  sections: MultiPagePdfSection[],
+  options: { fileName: string; orientation: 'landscape' | 'portrait' }
+): Promise<string> {
+  if (sections.length === 0) {
+    throw new Error('هیچ بخشی برای تولید PDF انتخاب نشده است.');
+  }
+
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Ignore font readiness rejections
+    }
+  }
+
+  const pdf = new jsPDF({
+    orientation: options.orientation,
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageWidthMm = pdf.internal.pageSize.getWidth();
+  const pageHeightMm = pdf.internal.pageSize.getHeight();
+  const marginMm = 6;
+  const usableWidthMm = pageWidthMm - marginMm * 2;
+  const usableHeightMm = pageHeightMm - marginMm * 2;
+  let hasWrittenPage = false;
+
+  for (const section of sections) {
+    const el = section.element;
+    const containerRect = el.getBoundingClientRect();
+    const rawDomBlocks: PdfBlockBound[] = section.avoidBreakSelector
+      ? Array.from(el.querySelectorAll<HTMLElement>(section.avoidBreakSelector)).map((node) => {
+          const r = node.getBoundingClientRect();
+          return {
+            top: Math.max(0, r.top - containerRect.top),
+            bottom: Math.max(0, r.bottom - containerRect.top),
+          };
+        })
+      : [];
+
+    const dataUrl = await toPng(el, {
+      cacheBust: true,
+      pixelRatio: 2,
+      backgroundColor: '#FFFFFF',
+      skipFonts: false,
+      filter: (node) => {
+        if (node instanceof HTMLElement && node.classList.contains('no-pdf')) {
+          return false;
+        }
+        return true;
+      },
+    });
+
+    const img = await loadImage(dataUrl);
+    const imgWidthPx = img.naturalWidth || img.width;
+    const imgHeightPx = img.naturalHeight || img.height;
+
+    const addNewPageIfNeeded = () => {
+      if (hasWrittenPage) {
+        pdf.addPage('a4', options.orientation);
+      }
+      hasWrittenPage = true;
+    };
+
+    if (section.fitSinglePage) {
+      addNewPageIfNeeded();
+      const scale = Math.min(usableWidthMm / imgWidthPx, usableHeightMm / imgHeightPx);
+      const drawW = imgWidthPx * scale;
+      const drawH = imgHeightPx * scale;
+      const offsetX = marginMm + (usableWidthMm - drawW) / 2;
+      const offsetY = marginMm + (usableHeightMm - drawH) / 2;
+      pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+    } else {
+      const mmPerPx = usableWidthMm / imgWidthPx;
+      const totalHeightMm = imgHeightPx * mmPerPx;
+      if (totalHeightMm <= usableHeightMm) {
+        addNewPageIfNeeded();
+        pdf.addImage(
+          dataUrl,
+          'PNG',
+          marginMm,
+          marginMm,
+          usableWidthMm,
+          totalHeightMm,
+          undefined,
+          'FAST'
+        );
+      } else {
+        const sliceHeightPx = Math.floor(usableHeightMm / mmPerPx);
+        const scaleDomToImg = containerRect.height > 0 ? imgHeightPx / containerRect.height : 2;
+        const scaledBlocks: PdfBlockBound[] = rawDomBlocks.map((b) => ({
+          top: b.top * scaleDomToImg,
+          bottom: b.bottom * scaleDomToImg,
+        }));
+        const slices = computeSmartPdfPageSlices(imgHeightPx, sliceHeightPx, scaledBlocks);
+
+        for (const slice of slices) {
+          addNewPageIfNeeded();
+          const sliceCanvas = document.createElement('canvas');
+          sliceCanvas.width = imgWidthPx;
+          sliceCanvas.height = slice.heightPx;
+          const ctx = sliceCanvas.getContext('2d');
+          if (!ctx) continue;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, imgWidthPx, slice.heightPx);
+          ctx.drawImage(
+            img,
+            0,
+            slice.startY,
+            imgWidthPx,
+            slice.heightPx,
+            0,
+            0,
+            imgWidthPx,
+            slice.heightPx
+          );
+          const sliceDataUrl = sliceCanvas.toDataURL('image/png');
+          const sliceHeightMm = slice.heightPx * mmPerPx;
+          pdf.addImage(
+            sliceDataUrl,
+            'PNG',
+            marginMm,
+            marginMm,
+            usableWidthMm,
+            sliceHeightMm,
+            undefined,
+            'FAST'
+          );
+        }
+      }
+    }
+  }
+
+  const safeName = options.fileName.endsWith('.pdf')
+    ? options.fileName
+    : `${options.fileName}.pdf`;
+  pdf.save(safeName);
+  return safeName;
+}
+

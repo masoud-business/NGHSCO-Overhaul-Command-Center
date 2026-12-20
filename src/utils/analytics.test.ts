@@ -585,5 +585,70 @@ test('computeSmartPdfPageSlices snaps cleanly above mid-card splits for portrait
   assert.equal(slices[1].startY, slices[0].heightPx);
 });
 
+test('Day 8 XML gives distinct planned % across all 7 radar axes, honest negative Days 3-8 variance, and extracts float & critical-path predecessors', () => {
+  const xmlPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/Overhaul_1405_09_26_bcd5b93d.xml'
+  );
+  const xmlText = fs.readFileSync(xmlPath, 'utf8');
+  const preview = parseMspXmlText(xmlText, 'Overhaul_1405_09_26.xml');
+  const baseState = createInitialProjectState();
+  const converted = convertMappedRowsToTasks(
+    preview.rawRows,
+    preview.suggestedMapping,
+    baseState.tasks,
+    false
+  );
+  const adapted = adaptDashboardFromMspXml(converted, baseState, {
+    fileName: 'Overhaul_1405_09_26.xml',
+    projectMeta: preview.projectMeta,
+  });
+  const filters = {
+    reportDay: adapted.currentReportDay,
+    discipline: 'ALL' as const,
+    area: 'ALL' as const,
+  };
+
+  // 1. Distinct planned % per discipline & area (Radar Chart & Data Sheet)
+  const discs = computeDisciplineBreakdown(adapted, filters);
+  const areas = computeAreaBreakdown(adapted, filters);
+  const distinctDiscPlans = new Set(discs.map((d) => d.plannedPct));
+  const distinctAreaPlans = new Set(areas.map((a) => a.plannedPct));
+  assert.ok(distinctDiscPlans.size >= 3, `Expected distinct discipline plan % values, got ${[...distinctDiscPlans]}`);
+  assert.ok(distinctAreaPlans.size >= 2, `Expected distinct area plan % values, got ${[...distinctAreaPlans]}`);
+
+  const dsSnap = computeDataSheetSnapshot(adapted.dataSheetRows, adapted.currentReportDay, 'en');
+  assert.ok(new Set(dsSnap.radarSeries.map((r) => r.planPct)).size >= 5);
+
+  // 2. Honest variance against real MSP TimephasedData Type=4 baseline (Days 3..8 are negative, NOT false positive)
+  const sCurve = computeSCurveSeries(adapted, filters);
+  for (const dayNum of [3, 4, 5, 6, 7, 8]) {
+    const pt = sCurve.find((p) => p.day === dayNum)!;
+    assert.ok(pt.actualPct !== null);
+    assert.ok(
+      pt.actualPct! < pt.baselinePct,
+      `Day ${dayNum} should be behind real MSP baseline (${pt.actualPct}% vs ${pt.baselinePct}%)`
+    );
+  }
+
+  // 3. Float & Predecessor-to-Critical extraction
+  assert.ok(adapted.tasks.some((t) => typeof t.totalSlackHours === 'number'));
+  assert.ok(adapted.tasks.some((t) => (t.feedsCriticalCount ?? 0) > 0));
+
+  const attention = extractUpcomingCriticalAttentionTasks(adapted.tasks, adapted.currentReportDay, 4, 15);
+  assert.ok(attention.length > 0);
+  assert.ok(
+    attention.some((it) => it.reason === 'feeds_critical_path' || it.reason === 'near_critical_low_float'),
+    `Expected near-critical or feeds_critical_path items in attention watchlist, got reasons: ${attention.map((a) => a.reason).join(', ')}`
+  );
+  // Ensure no high-slack (>60h) feeds_critical_path task crowds out urgent bottlenecks
+  assert.ok(
+    attention
+      .filter((it) => it.reason === 'feeds_critical_path')
+      .every((it) => it.totalSlackHours === undefined || it.totalSlackHours <= 60)
+  );
+});
+
+
 
 

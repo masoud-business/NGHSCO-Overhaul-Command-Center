@@ -448,21 +448,37 @@ export function computeSCurveSeries(
   const kpis = computeExecutiveKpis(state, filters);
   const remainingDaysToForecast = Math.max(1, kpis.forecastFinishDay - effectiveActualDay);
 
+  const isUnfiltered = filters.discipline === 'ALL' && filters.area === 'ALL';
+  const dpAtCurrent = state.dailyProgress.find((d) => d.day === state.currentReportDay);
+  const kpiAtCurrentPlanPct = safeDivide(
+    filtered.reduce((acc, t) => acc + t.baselineWork * t.plannedPercentAtDay10, 0),
+    totalBaselineHours,
+    0
+  );
+  // When project baseline curve comes from real MS Project TimephasedData Type=4,
+  // use it directly so Days 1..N variance never mixes linear Start/Finish with Timephased actuals.
+  const useDailyProgressBaselineCurve =
+    isUnfiltered &&
+    dpAtCurrent !== undefined &&
+    Math.abs(dpAtCurrent.baselineCumPct - kpiAtCurrentPlanPct) <= 1.5;
+
   let prevBaselinePct = 0;
   let prevActualPct = 0;
 
   return state.dailyProgress.map((rec) => {
-    // Baseline % for filtered subset
-    const baselinePct = round1(
-      safeDivide(
-        filtered.reduce(
-          (acc, t) => acc + t.baselineWork * getTaskPlannedPctAtDay(t, rec.day, state.currentReportDay),
-          0
-        ),
-        totalBaselineHours,
-        0
-      )
-    );
+    // Baseline % for filtered subset (or exact MSP Timephased curve when unfiltered & synced)
+    const baselinePct = useDailyProgressBaselineCurve
+      ? round1(clamp(rec.baselineCumPct, 0, 100))
+      : round1(
+          safeDivide(
+            filtered.reduce(
+              (acc, t) => acc + t.baselineWork * getTaskPlannedPctAtDay(t, rec.day, state.currentReportDay),
+              0
+            ),
+            totalBaselineHours,
+            0
+          )
+        );
     const revisedRatio = safeDivide(rec.revisedCumPct, rec.baselineCumPct, 1);
     const revisedPct = round1(clamp(baselinePct * revisedRatio, 0, 100));
 
@@ -1437,6 +1453,8 @@ export type UpcomingAttentionReason =
   | 'critical_overdue'
   | 'critical_active'
   | 'critical_upcoming'
+  | 'feeds_critical_path'
+  | 'near_critical_low_float'
   | 'near_critical_deadline'
   | 'heavy_upcoming_start'
   | 'schedule_slippage';
@@ -1458,6 +1476,10 @@ export interface UpcomingCriticalAttentionItem {
   startDateStr: string;
   finishDateStr: string;
   critical: boolean;
+  totalSlackHours?: number;
+  freeSlackHours?: number;
+  feedsCriticalCount?: number;
+  downstreamCount?: number;
   responsible: string;
   reason: UpcomingAttentionReason;
   urgencyScore: number;
@@ -1465,15 +1487,19 @@ export interface UpcomingCriticalAttentionItem {
 
 /**
  * Identifies incomplete critical-path and near-critical activities requiring
- * executive attention in the upcoming days (overdue, finishing soon, heavy starts, or slipping).
+ * executive attention in the upcoming days: active/overdue critical tasks,
+ * direct predecessors that feed the critical path, low-float near-critical
+ * activities whose delay could turn them critical, tight deadlines, slippage,
+ * and heavy upcoming starts.
  */
 export function extractUpcomingCriticalAttentionTasks(
   tasks: OverhaulTask[],
   currentReportDay: number,
   lookaheadDays = 4,
-  limit = 15
+  limit = 18
 ): UpcomingCriticalAttentionItem[] {
   const items: UpcomingCriticalAttentionItem[] = [];
+  const NEAR_CRITICAL_FLOAT_HRS = 20; // <= 2 shifts (~2 work days) of Total Slack
 
   for (const t of tasks) {
     if (t.percentComplete >= 100) continue;
@@ -1482,28 +1508,50 @@ export function extractUpcomingCriticalAttentionTasks(
     const effectiveAct =
       t.actualWork > 0 ? t.actualWork : (t.baselineWork * t.percentComplete) / 100;
     const remainingHours = Math.max(0, Math.round(t.baselineWork - effectiveAct));
+    const totalSlack = t.totalSlackHours;
+    const feedsCrit = t.feedsCriticalCount ?? 0;
+    const inNearWindow = t.startDay <= currentReportDay + lookaheadDays;
 
     let reason: UpcomingAttentionReason | null = null;
     let urgencyScore = 0;
 
     if (t.critical && t.finishDay < currentReportDay) {
       reason = 'critical_overdue';
-      urgencyScore = 5000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 25;
+      urgencyScore = 6000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 25;
     } else if (t.critical && t.startDay <= currentReportDay) {
       reason = 'critical_active';
-      urgencyScore = 4000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
-    } else if (t.critical && t.startDay <= currentReportDay + lookaheadDays) {
+      urgencyScore = 5200 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
+    } else if (t.critical && inNearWindow) {
       reason = 'critical_upcoming';
-      urgencyScore = 3500 + t.baselineWork;
+      urgencyScore = 4700 + t.baselineWork;
+    } else if (
+      feedsCrit > 0 &&
+      inNearWindow &&
+      (totalSlack === undefined || totalSlack <= 60)
+    ) {
+      // Delaying this tight-float direct predecessor directly shifts the critical path!
+      reason = 'feeds_critical_path';
+      const floatUrgency = totalSlack !== undefined ? Math.max(0, 60 - totalSlack) * 15 : 300;
+      urgencyScore = 4200 + floatUrgency + feedsCrit * 220 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 18;
+    } else if (
+      totalSlack !== undefined &&
+      totalSlack <= NEAR_CRITICAL_FLOAT_HRS &&
+      inNearWindow &&
+      t.baselineWork > 0
+    ) {
+      // Low float (<= 2 work days): any small delay pushes this task onto the critical path
+      reason = 'near_critical_low_float';
+      const floatPenalty = Math.max(0, NEAR_CRITICAL_FLOAT_HRS - totalSlack) * 28;
+      urgencyScore = 3900 + floatPenalty + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 16;
     } else if (t.finishDay <= currentReportDay + 2 && t.percentComplete < 85 && t.baselineWork > 0) {
       reason = 'near_critical_deadline';
-      urgencyScore = 3000 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
+      urgencyScore = 3200 + t.baselineWork + Math.abs(Math.min(0, variancePct)) * 20;
     } else if (variancePct <= -8 && t.startDay <= currentReportDay) {
       reason = 'schedule_slippage';
-      urgencyScore = 2400 + t.baselineWork + Math.abs(variancePct) * 18;
+      urgencyScore = 2500 + t.baselineWork + Math.abs(variancePct) * 18;
     } else if (
       t.startDay > currentReportDay &&
-      t.startDay <= currentReportDay + lookaheadDays &&
+      inNearWindow &&
       t.baselineWork >= 40
     ) {
       reason = 'heavy_upcoming_start';
@@ -1529,6 +1577,10 @@ export function extractUpcomingCriticalAttentionTasks(
       startDateStr: t.startDateStr,
       finishDateStr: t.finishDateStr,
       critical: t.critical,
+      totalSlackHours: t.totalSlackHours,
+      freeSlackHours: t.freeSlackHours,
+      feedsCriticalCount: t.feedsCriticalCount,
+      downstreamCount: t.downstreamCount,
       responsible: t.responsible,
       reason,
       urgencyScore,
